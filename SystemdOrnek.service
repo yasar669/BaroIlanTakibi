@@ -1,0 +1,14 @@
+# Baro İlan Takibi: Linux için systemd kullanıcı servisi.
+# Kurulumda KURULUM_KLASORU, betiğin bulunduğu klasörün tam yoluyla değiştirilir
+# (README.md, "Kurulum: Linux"). Servisi zamanında başlatan SystemdOrnek.timer'dır.
+[Unit]
+Description=Baro ilan tahtası takibi
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I "KURULUM_KLASORU/BaroIlanTakibi.py"
+Environment=LANG=C.UTF-8
+StandardOutput=append:KURULUM_KLASORU/Gunluk.log
+StandardError=append:KURULUM_KLASORU/Gunluk.log
+Nice=10
+TimeoutStartSec=30min

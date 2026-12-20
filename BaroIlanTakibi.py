@@ -5,40 +5,48 @@ Günde bir kez ilan tahtasının ilk sayfasını okur ve yalnızca işveren ilan
 (avukat ya da hukuk bürosunun eleman aradığı ilanları) bildirir. İş arayanların
 ilanları ve gider ortağı ilanları hiçbir yerde gösterilmez, bilgileri saklanmaz.
 
+Betik macOS'ta ve Linux'ta çalışır. Sistemler arasındaki fark yalnızca zamanlayıcı
+(macOS'ta launchd, Linux'ta systemd), masaüstü bildirimi ve Chrome'un yeridir.
+
 Sayfa, sitenin herkese açık arayüzü üzerinden başsız (headless) Chrome ile açılır.
 Betik ilan tahtasına yalnızca bakar: ilan vermez, ilan silmez, form göndermez.
 
-Bildirim üç yere gider: Mac bildirimi (kısa), İşBulma'daki kayıt dosyası ve
+Bildirim üç yere gider: masaüstü bildirimi (kısa), İşBulma'daki kayıt dosyası ve
 Ayarlar.json'da numara varsa kullanıcının kendine WhatsApp mesajı.
 
 WhatsApp mesajı (20 Aralık 2026'dan beri) WhatsApp uygulaması açılmadan, ekranda pencere
 açmayan başsız (headless) bir Chrome'da WhatsApp Web üzerinden gönderilir. Chrome, ağ
 portu açmadan bir boru (pipe) üzerinden yönetilir; tuş olayları doğrudan sayfaya gider.
-Bu yüzden Erişilebilirlik ve Otomasyon izni gerekmez, Mac'in boşta kalması beklenmez ve
-mesaj Mac kullanılırken ya da ekran kilitliyken de kullanıcının işini bölmeden gider.
+Bu yüzden macOS'ta Erişilebilirlik ve Otomasyon izni gerekmez, bilgisayarın boşta kalması
+beklenmez ve mesaj bilgisayar kullanılırken ya da ekran kilitliyken de kullanıcının işini
+bölmeden gider.
 WhatsApp Web oturumu bu klasördeki WhatsAppProfili adlı ayrı Chrome profilinde saklanır;
 kullanıcının kendi Chrome'una dokunulmaz. Oturum ilk seferde (ya da telefondan "Bağlı
-cihazlar" listesinden çıkarılırsa) bir kez, ekranda açılan bir pencerede QR kodu
-telefonla okutularak kurulur (--whatsapp-bagla). Oturum yokken betik WhatsApp'ı saatte bir
-dener ve durumu günde bir kez Mac bildirimiyle haber verir.
+cihazlar" listesinden çıkarılırsa) bir kez, QR kodu telefonla okutularak kurulur
+(--whatsapp-bagla). QR kodu ekranda açılan bir pencerede gösterilir; ekran yoksa (ekransız
+Linux) ya da --terminal verilirse pencere açılmaz, QR kodu terminale çizilir. Oturum yokken
+betik WhatsApp'ı saatte bir dener ve durumu günde bir kez masaüstü bildirimiyle haber verir.
 Enter'dan sonra mesajın yazı kutusundan çıkıp sohbette saat simgesi olmadan (sunucuya
 ulaşmış olarak) göründüğüne bakılır; mesaj kutuda duruyorsa gönderildi sayılmaz ve
 yeniden denenir. Mesaj gittikten sonra sohbet okunmadı olarak işaretlenir, böylece
 telefonda sohbetin yanında yeşil nokta görünür.
 
-Zamanlama (16 Aralık 2026'da yeniden düzenlendi): macOS launchd bu betiği saat 05.00'te,
-oturum açılışında ve ayrıca her 15 dakikada bir başlatır. Her başlatmada betik yalnızca
-yapılacak bir iş olup olmadığına bakar; yoksa bir saniyeden kısa sürede çıkar.
-- Günün kontrolü 05.00'ten sonra bir kez yapılır. Ağ yoksa (Mac uykudan yeni uyanmışsa)
+Zamanlama (16 Aralık 2026'da yeniden düzenlendi): macOS'ta launchd, Linux'ta systemd
+zamanlayıcısı bu betiği saat 05.00'te, açılışta ve ayrıca her 15 dakikada bir başlatır.
+Her başlatmada betik yalnızca yapılacak bir iş olup olmadığına bakar; yoksa bir saniyeden
+kısa sürede çıkar.
+- Günün kontrolü 05.00'ten sonra bir kez yapılır. Ağ yoksa (bilgisayar uykudan yeni uyanmışsa)
   Chrome hiç açılmaz, 15 dakika sonra yeniden bakılır. Sayfa okunamazsa TEKRAR_DENEME_DK
   dakika sonra yeniden denenir; böylece başarısız bir gün ertesi sabaha kalmaz.
 - Gönderilmemiş WhatsApp mesajı varsa her başlatmada bir kez gönderilmeye çalışılır;
   gönderilemezse bir sonraki başlatmada yeniden denenir. Uzun süre açık kalan süreç
   olmadığı için betik güncellemeleri bir sonraki başlatmada kendiliğinden geçerli olur.
-Mac birkaç gün kapalı kalsa da ilk sayfa yaklaşık dört günlük ilanı tuttuğu için ilan kaçmaz.
+Bilgisayar birkaç gün kapalı kalsa da ilk sayfa yaklaşık dört günlük ilanı tuttuğu için
+ilan kaçmaz.
 
 Elle çalıştırma:            python3 BaroIlanTakibi.py --simdi
 WhatsApp Web'i bağlama:     python3 BaroIlanTakibi.py --whatsapp-bagla
+QR kodunu terminale çizme:  python3 BaroIlanTakibi.py --whatsapp-bagla --terminal
 Kendine deneme mesajı:      python3 BaroIlanTakibi.py --whatsapp-dene
 """
 import argparse
@@ -63,7 +71,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 URL = "https://www.konyabarosu.org.tr/iletisim/ilantahtasi/"
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+MAC = sys.platform == "darwin"
+LINUX = sys.platform.startswith("linux")
 KONTROL_SAATI = 5
 TEKRAR_DENEME_DK = 45   # sayfa okunamazsa bir sonraki deneme en erken bu kadar sonra
 HATA_BILDIRIM_SAAT = 3  # kontrol 05.00'ten bu kadar saat sonra hâlâ yapılamadıysa haber verilir
@@ -148,7 +157,7 @@ def gizli_mi(oznitelikler):
 
 def site_erisilebilir_mi():
     # Chrome'u açmadan önce sayfanın kendisine (yaklaşık 10 KB) tek bir istek atılır.
-    # Mac uykudan yeni uyandığında ağ henüz hazır olmayabilir; bu durumda Chrome boşuna
+    # Bilgisayar uykudan yeni uyandığında ağ henüz hazır olmayabilir; bu durumda Chrome boşuna
     # açılmaz, bir sonraki başlatmada yeniden bakılır.
     try:
         istek = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0"})
@@ -166,6 +175,7 @@ def chrome_calistir(profil, sure_ms, zaman_asimi):
     # kapandıktan sonra boruyu açık tutan bir yardımcı süreç kalırsa okuma hiç bitmiyor
     # ve zaman aşımına düşülüyordu (15 Aralık 2026). Dosyada yalnızca Chrome'un ana
     # sürecinin bitmesi beklenir.
+    chrome_denetle()
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as cikti:
         p = subprocess.Popen(
             # Resimler ve Chrome'un arka plan hizmetleri kapalıdır: ilanlar yine okunur,
@@ -286,24 +296,73 @@ def osascript(betik, zaman_asimi=60):
         return 1, "", "zaman aşımı"
 
 
-def mac_bildirimi(baslik, mesaj):
-    guvenli = lambda s: s.replace("\\", "").replace('"', "'")
-    osascript(f'display notification "{guvenli(mesaj)}" with title "{guvenli(baslik)}"')
+def bildirim(baslik, mesaj):
+    # macOS'ta Mac bildirimi, Linux'ta masaüstü bildirimi (notify-send) gösterilir. Ekran ya da
+    # bildirim servisi yoksa (örneğin ekransız bir Linux'ta) bildirim sessizce atlanır; aynı
+    # bilgi günlükte ve WhatsApp mesajında zaten bulunur.
+    if MAC:
+        guvenli = lambda s: s.replace("\\", "").replace('"', "'")
+        osascript(f'display notification "{guvenli(mesaj)}" with title "{guvenli(baslik)}"')
+    elif shutil.which("notify-send"):
+        try:
+            subprocess.run(["notify-send", "--app-name=Baro ilan tahtası", baslik, mesaj],
+                           capture_output=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
 
 # ---------------------------------------------------------------- Chrome denetimi
+
+
+def chrome_bul():
+    # CHROME_YOLU ortam değişkeni verilmişse o kullanılır. Yoksa macOS'ta uygulamanın içindeki
+    # çalıştırılabilir dosya, Linux'ta PATH'teki ya da bilinen yerlerdeki Google Chrome veya
+    # Chromium aranır. Hiçbiri bulunamazsa ilk aday döner; Chrome açılmadan önce
+    # chrome_denetle() anlaşılır bir hata verir.
+    if os.environ.get("CHROME_YOLU"):
+        return os.environ["CHROME_YOLU"]
+    if MAC:
+        adaylar = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                   "/Applications/Chromium.app/Contents/MacOS/Chromium"]
+    else:
+        adaylar = [shutil.which(ad) for ad in ("google-chrome", "google-chrome-stable",
+                                               "chromium", "chromium-browser")]
+        adaylar = [a for a in adaylar if a] + ["/usr/bin/google-chrome", "/usr/bin/chromium",
+                                               "/usr/bin/chromium-browser", "/snap/bin/chromium"]
+    return next((a for a in adaylar if os.access(a, os.X_OK)), adaylar[0])
+
+
+CHROME = chrome_bul()
+
+
+def chrome_denetle():
+    if not os.access(CHROME, os.X_OK):
+        raise FileNotFoundError(f"Google Chrome ya da Chromium bulunamadı ({CHROME}); kurun ya "
+                                "da CHROME_YOLU ortam değişkeniyle tam yolunu verin")
+
+
+def chrome_surumu():
+    try:
+        if MAC:
+            with open(Path(CHROME).parents[1] / "Info.plist", "rb") as f:
+                return plistlib.load(f)["CFBundleShortVersionString"].split(".")[0]
+        r = subprocess.run([CHROME, "--version"], capture_output=True, text=True, timeout=30)
+        m = re.search(r"(\d+)\.\d+", r.stdout)
+        if m:
+            return m.group(1)
+    except (OSError, KeyError, ValueError, plistlib.InvalidFileException,
+            subprocess.TimeoutExpired):
+        pass
+    return "150"
 
 
 def chrome_kullanici_araci():
     # Başsız Chrome kendini "HeadlessChrome" olarak tanıtır; WhatsApp Web'e normal Chrome
     # gibi görünmesi için tarayıcı kimliği sürüm numarasıyla birlikte elle verilir. Görünür
     # pencerede de aynı kimlik kullanılır, böylece bağlanan cihaz her iki kipte aynı görünür.
-    try:
-        with open(Path(CHROME).parents[1] / "Info.plist", "rb") as f:
-            surum = plistlib.load(f)["CFBundleShortVersionString"].split(".")[0]
-    except (OSError, KeyError, ValueError, plistlib.InvalidFileException):
-        surum = "150"
-    return ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-            f"(KHTML, like Gecko) Chrome/{surum}.0.0.0 Safari/537.36")
+    # Kimlik bağlanan cihazın adını belirlediği için macOS'taki metin değiştirilmemelidir.
+    sistem = "Macintosh; Intel Mac OS X 10_15_7" if MAC else "X11; Linux x86_64"
+    return (f"Mozilla/5.0 ({sistem}) AppleWebKit/537.36 "
+            f"(KHTML, like Gecko) Chrome/{chrome_surumu()}.0.0.0 Safari/537.36")
 
 
 class Chrome:
@@ -311,13 +370,14 @@ class Chrome:
 
     --remote-debugging-pipe ile Chrome komutları 3 numaralı dosya tanıtıcısından okur,
     yanıtları 4 numaralıya yazar; her ileti NUL karakteriyle biten bir JSON'dur. Port
-    açılmadığı için Mac'teki başka bir program bu Chrome'a, dolayısıyla WhatsApp oturumuna
+    açılmadığı için bilgisayardaki başka bir program bu Chrome'a, dolayısıyla WhatsApp oturumuna
     bağlanamaz. Yalnızca Python'un kendi kütüphanesi kullanılır, ek paket gerekmez.
     Tuş ve fare olayları işletim sistemine değil doğrudan sayfaya gider; bu yüzden
     Erişilebilirlik izni gerekmez ve kullanıcının o an yazdığı yere hiçbir şey karışmaz.
     """
 
     def __init__(self, profil, gorunur=False, adres="about:blank"):
+        chrome_denetle()
         profil.mkdir(mode=0o700, exist_ok=True)
         os.chmod(profil, 0o700)  # oturum bilgileri yalnızca bu kullanıcı tarafından okunur
         cr_oku, biz_yaz = os.pipe()
@@ -330,8 +390,11 @@ class Chrome:
             os.set_inheritable(h, False)
             os.close(f)
             yuksek.append(h)
+        # macOS'ta anahtar zinciri, Linux'ta GNOME/KDE anahtarlığı sorulmaz; ikisi de ekranda
+        # parola penceresi açabilirdi.
+        anahtarlik = "--use-mock-keychain" if MAC else "--password-store=basic"
         arg = [CHROME, "--remote-debugging-pipe", f"--user-data-dir={profil}",
-               "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
+               "--no-first-run", "--no-default-browser-check", anahtarlik,
                "--deny-permission-prompts", "--disable-extensions", "--disable-sync",
                "--disable-blink-features=AutomationControlled", "--disable-breakpad",
                f"--user-agent={chrome_kullanici_araci()}"]
@@ -582,6 +645,56 @@ def okunmadi_isaretle(c, baslik):
     except Exception as e:
         gunluk(f"Sohbet okunmadı olarak işaretlenemedi ({e}); mesaj yine de gönderildi")
 
+# QR kodu kutusundaki tuvalden (canvas) kare ızgarasını okur. WhatsApp Web QR kodunu iki düz
+# renkle ve kenar boşluğu olmadan çizer; sol üstteki konum işaretinin üst kenarı 7 kare
+# genişliğinde olduğundan kare boyu oradan, kare sayısı da QR'ın genişliğinden bulunur.
+# Bu yolla okunan ızgaranın WhatsApp'ın QR verisiyle birebir aynı olduğu 20 Aralık 2026'da
+# macOS'un kendi QR okuyucusuyla doğrulandı.
+QR_JS = r"""(() => {
+  const kap = document.querySelector('[data-ref]');
+  const c = kap && kap.querySelector('canvas');
+  if (!c || !c.width) return null;
+  const w = c.width, h = c.height;
+  const p = c.getContext('2d').getImageData(0, 0, w, h).data;
+  const koyu = (x, y) => { const i = (y * w + x) * 4;
+                           return p[i + 3] > 128 && p[i] + p[i + 1] + p[i + 2] < 384; };
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (koyu(x, y)) {
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return null;
+  let k = 0;
+  while (x0 + k <= x1 && koyu(x0 + k, y0)) k++;
+  const n = Math.round((x1 - x0 + 1) / (k / 7));
+  if (n < 21 || n % 4 !== 1) return null;
+  const mx = (x1 - x0 + 1) / n, my = (y1 - y0 + 1) / n, satirlar = [];
+  for (let i = 0; i < n; i++) {
+    let s = '';
+    for (let j = 0; j < n; j++)
+      s += koyu(Math.floor(x0 + (j + 0.5) * mx), Math.floor(y0 + (i + 0.5) * my)) ? '1' : '0';
+    satirlar.push(s);
+  }
+  return {ref: kap.getAttribute('data-ref'), satirlar};
+})()"""
+
+
+def qr_ciz(satirlar, kenar=4):
+    """QR kodunu terminale yarım blok karakterleriyle çizer: her karakter iki kare satırını
+    gösterir, böylece QR kare görünür ve 80 sütunluk bir terminale sığar. Renkler açıkça
+    verilir (beyaz zemin, siyah kare); koyu temalı terminallerde de QR ters dönmez."""
+    genislik = len(satirlar) + 2 * kenar
+    bos = "0" * genislik
+    izgara = ([bos] * kenar + ["0" * kenar + s + "0" * kenar for s in satirlar]
+              + [bos] * kenar)
+    if len(izgara) % 2:
+        izgara.append(bos)
+    karakter = {("1", "1"): "\u2588", ("1", "0"): "\u2580",
+                ("0", "1"): "\u2584", ("0", "0"): " "}
+    cikti = []
+    for i in range(0, len(izgara), 2):
+        cizgi = "".join(karakter[u, a] for u, a in zip(izgara[i], izgara[i + 1]))
+        cikti.append("\033[30;107m" + cizgi + "\033[0m")
+    return "\n".join(cikti)
+
 
 def whatsapp_gonder(numara, metin):
     """Mesajı başsız Chrome'da WhatsApp Web üzerinden verilen numaraya gönderir.
@@ -662,33 +775,46 @@ def whatsapp_gonder(numara, metin):
         c.kapat()
 
 
-def whatsapp_bagla():
-    """WhatsApp Web'i, ekranda görünen bir Chrome penceresinde QR koduyla bir kez bağlar.
+def whatsapp_bagla(terminal=False):
+    """WhatsApp Web'i QR koduyla bir kez bağlar. Başarılıysa True döner.
 
-    Pencere betiğin ayrı Chrome profiliyle (WhatsAppProfili) açılır; kullanıcının kendi
-    Chrome'una dokunulmaz. Telefonla QR kodu okutulunca betik bunu görür, ilk eşitleme
-    bitip sohbet listesi görünene kadar bekler ve pencereyi kendisi kapatır. Başarılıysa
-    True döner.
+    QR kodu ekranda açılan bir Chrome penceresinde gösterilir. terminal True ise (ekransız
+    Linux'ta kendiliğinden) pencere açılmaz; QR kodu başsız Chrome'dan okunup terminale
+    çizilir ve WhatsApp onu yeniledikçe yenisi alta çizilir. İki durumda da betiğin ayrı
+    Chrome profili (WhatsAppProfili) kullanılır, kullanıcının kendi Chrome'una dokunulmaz.
+    Telefonla QR kodu okutulunca betik bunu görür, ilk eşitleme bitip sohbet listesi
+    görünene kadar bekler ve Chrome'u kendisi kapatır.
 
     İlk eşitleme yarıda kesilirse WhatsApp bu cihazın oturumunu birkaç dakika içinde kapatır
-    (20 Aralık 2026'da yaşandı). Bu yüzden pencere eşitleme sürerken kapatılmaz; Chrome ile
+    (20 Aralık 2026'da yaşandı). Bu yüzden Chrome eşitleme sürerken kapatılmaz; Chrome ile
     kurulan sayfa oturumu düşerse (örneğin sayfa yeniden yüklenirse) sayfaya yeniden bağlanılır.
     """
-    print("WhatsApp Web için bir Chrome penceresi açılıyor.\n"
-          "Telefonda: WhatsApp > Ayarlar > Bağlı cihazlar > Cihaz bağla, sonra penceredeki "
-          f"QR kodunu okut.\nQR kodu {BAGLA_SURESI_DK} dakika beklenir. Okuttuktan sonra "
-          "\"Sohbetleriniz yükleniyor\" yazısı çıkar: pencereyi kapatma, telefonda WhatsApp "
-          "açık kalsın. Eşitleme bitince pencere kendiliğinden kapanır.", flush=True)
+    if terminal:
+        print("WhatsApp Web arka planda açılıyor; QR kodu birazdan aşağıya çizilecek.\n"
+              "Telefonda: WhatsApp > Ayarlar > Bağlı cihazlar > Cihaz bağla, sonra QR kodunu "
+              "doğrudan bu ekrandan okut. QR kodu yaklaşık 20 saniyede bir yenilenir ve yenisi "
+              "alta çizilir; her zaman en alttakini okut.", flush=True)
+        kapatma, bitince = "Komutu durdurma", "komut kendiliğinden biter"
+    else:
+        print("WhatsApp Web için bir Chrome penceresi açılıyor.\n"
+              "Telefonda: WhatsApp > Ayarlar > Bağlı cihazlar > Cihaz bağla, sonra penceredeki "
+              "QR kodunu okut.", flush=True)
+        kapatma, bitince = "Pencereyi kapatma", "pencere kendiliğinden kapanır"
+    print(f"QR kodu {BAGLA_SURESI_DK} dakika beklenir. Okuttuktan sonra sohbetler eşitlenir: "
+          f"{kapatma.lower()}, telefonda WhatsApp açık kalsın. Eşitleme bitince {bitince}.",
+          flush=True)
     try:
-        c = Chrome(WHATSAPP_PROFILI, gorunur=True, adres=WHATSAPP_WEB)
+        c = Chrome(WHATSAPP_PROFILI, gorunur=not terminal, adres=WHATSAPP_WEB)
     except OSError as e:
         print(f"Chrome başlatılamadı: {e}")
         return False
     try:
         c.sayfaya_baglan()
-        c.komut("Page.bringToFront")
+        if not terminal:
+            c.komut("Page.bringToFront")
         bitis = time.time() + BAGLA_SURESI_DK * 60
         qr_goruldu = okutuldu = False
+        son_qr = None
         while time.time() < bitis:
             time.sleep(2)
             try:
@@ -696,37 +822,47 @@ def whatsapp_bagla():
             except RuntimeError:
                 # Sayfa oturumu düştü. Sayfa hâlâ açıksa yeniden bağlanılır. macOS'ta pencere
                 # kapatılınca Chrome çalışmaya devam eder ama sayfa kalmaz; o zaman
-                # sayfaya_baglan RuntimeError verir.
+                # sayfaya_baglan RuntimeError verir. Linux'ta Chrome kapanır ve aşağıdaki
+                # ConnectionError gelir.
                 try:
                     c.sayfaya_baglan()
                 except RuntimeError:
-                    print("Pencere kapatıldı; bağlantı tamamlanmadı. Komut yeniden "
-                          "çalıştırılabilir.")
+                    print(("WhatsApp Web sayfası kapandı" if terminal else "Pencere kapatıldı")
+                          + "; bağlantı tamamlanmadı. Komut yeniden çalıştırılabilir.")
                     return False
                 continue
             durum = d.get("durum")
             if durum == "giris":
                 if okutuldu:
                     print("Eşitleme tamamlanamadı ve WhatsApp oturumu kapattı; QR kodu yeniden "
-                          "ekranda, bir kez daha okutabilirsin.", flush=True)
+                          "gösteriliyor, bir kez daha okutabilirsin.", flush=True)
                     okutuldu = False
-                elif not qr_goruldu:
+                    son_qr = None
+                elif not qr_goruldu and not terminal:
                     print("QR kodu ekranda; telefonla okutabilirsin.", flush=True)
                 qr_goruldu = True
                 c.js(OTURUM_ACIK_KALSIN_JS)  # kapalıysa oturum Chrome kapanınca silinirdi
+                if terminal:
+                    qr = c.js(QR_JS)
+                    if qr and qr.get("ref") != son_qr:
+                        son_qr = qr["ref"]
+                        print(f"\nQR kodu ({datetime.now():%H:%M:%S}):\n{qr_ciz(qr['satirlar'])}",
+                              flush=True)
             elif durum == "yukleniyor" and qr_goruldu and not okutuldu:
                 okutuldu = True
-                print("QR kodu okutuldu, sohbetler eşitleniyor. Pencereyi kapatma.", flush=True)
+                print(f"QR kodu okutuldu, sohbetler eşitleniyor. {kapatma}.", flush=True)
                 bitis = max(bitis, time.time() + ESITLEME_SURESI_DK * 60)
             elif durum in ("liste", "sohbet"):
                 print(f"WhatsApp Web bağlandı. Eşitlemenin oturması için {BAGLANDI_BEKLEME_SN} "
-                      "saniye bekleniyor, ardından pencere kapanacak.", flush=True)
+                      f"saniye bekleniyor, ardından {bitince.replace('kendiliğinden ', '')}.",
+                      flush=True)
                 time.sleep(BAGLANDI_BEKLEME_SN)
                 return True
         print("Süre içinde bağlantı kurulmadı; komut yeniden çalıştırılabilir.")
         return False
     except ConnectionError:
-        print("Pencere kapatıldı; bağlantı kurulmadı.")
+        print("Chrome beklenmedik şekilde kapandı; bağlantı kurulmadı." if terminal
+              else "Pencere kapatıldı; bağlantı kurulmadı.")
         return False
     except (TimeoutError, RuntimeError, OSError) as e:
         print(f"Bağlama yarıda kaldı: {e}")
@@ -757,7 +893,7 @@ def kayda_ekle(ayarlar, mesaj):
 
 def kontrol_zamani_mi(durum, simdi):
     # Son kontrol, en son geçilen kontrol saati eşiğinden önce yapıldıysa kontrol zamanı gelmiştir.
-    # Böylece Mac uykudan sabah uyansa bile kaçırılan kontrol yapılır, aynı eşik için
+    # Böylece bilgisayar uykudan sabah uyansa bile kaçırılan kontrol yapılır, aynı eşik için
     # iki kez yapılmaz.
     esik = simdi.replace(hour=KONTROL_SAATI, minute=0, second=0, microsecond=0)
     if simdi < esik:
@@ -774,7 +910,7 @@ def oku_json(yol, varsayilan):
 
 
 def kaydet(durum):
-    # Önce geçici dosyaya yazılıp sonra yerine konur; yazma sırasında Mac uyusa ya da
+    # Önce geçici dosyaya yazılıp sonra yerine konur; yazma sırasında bilgisayar uyusa ya da
     # süreç kapansa bile Durum.json yarım kalmaz.
     gecici = DURUM.with_name(DURUM.name + ".yaziliyor")
     gecici.write_text(json.dumps(durum, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -786,7 +922,7 @@ def gunluk(metin):
 
 
 def gunde_bir_kez(durum, anahtar, simdi):
-    # Betik her 15 dakikada bir başladığı için aynı uyarının günlüğü ve Mac'i
+    # Betik her 15 dakikada bir başladığı için aynı uyarının günlüğü ve bildirimleri
     # doldurmaması gerekir: verilen anahtar için yalnızca günün ilk seferinde True döner.
     bugun = simdi.date().isoformat()
     if durum.get(anahtar) == bugun:
@@ -811,7 +947,7 @@ def bekleyen_whatsapp(durum, ayarlar, simdi):
     hata = whatsapp_gonder(numara, bekleyen["metin"])
     if hata:
         # Mesaj bekleyen olarak kalır ve bir sonraki başlatmada yeniden denenir. Aynı hata
-        # günlüğe ve Mac bildirimine günde bir kez yazılır.
+        # günlüğe ve masaüstü bildirimine günde bir kez yazılır.
         if hata == OTURUM_YOK:
             sonraki = datetime.now() + timedelta(minutes=OTURUM_YOK_BEKLEME_DK)
             durum["whatsapp_beklet"] = sonraki.isoformat(timespec="seconds")
@@ -820,13 +956,13 @@ def bekleyen_whatsapp(durum, ayarlar, simdi):
             if hata == OTURUM_YOK:
                 gunluk(f"WhatsApp mesajı gönderilemedi: {hata}. Bağlamak için: {BAGLA_KOMUTU} "
                        "(o zamana kadar saatte bir yeniden denenecek)")
-                mac_bildirimi("Baro ilan tahtası", "WhatsApp mesajı gönderilemedi: WhatsApp Web "
-                              "oturumu kapalı. Terminal'de betiği --whatsapp-bagla ile çalıştırıp QR "
-                              "kodunu telefonla bir kez okut; mesaj ondan sonra kendiliğinden gider.")
+                bildirim("Baro ilan tahtası", "WhatsApp mesajı gönderilemedi: WhatsApp Web "
+                         "oturumu kapalı. Terminalde betiği --whatsapp-bagla ile çalıştırıp QR "
+                         "kodunu telefonla bir kez okut; mesaj ondan sonra kendiliğinden gider.")
             else:
                 gunluk(f"WhatsApp mesajı gönderilemedi: {hata} (15 dakikada bir yeniden denenecek)")
-                mac_bildirimi("Baro ilan tahtası", f"WhatsApp mesajı gönderilemedi: {hata}. "
-                              "15 dakikada bir yeniden denenecek.")
+                bildirim("Baro ilan tahtası", f"WhatsApp mesajı gönderilemedi: {hata}. "
+                         "15 dakikada bir yeniden denenecek.")
         return
     for k in bekleyen["anahtarlar"]:
         if k in durum["gorulen"]:
@@ -852,7 +988,15 @@ def main():
                    help="WhatsApp Web'i ekranda açılan pencerede QR koduyla bir kez bağla")
     p.add_argument("--whatsapp-dene", action="store_true",
                    help="WhatsApp Web üzerinden kendine kısa bir deneme mesajı gönder")
+    p.add_argument("--terminal", action="store_true",
+                   help="--whatsapp-bagla ile: pencere açmadan QR kodunu terminale çiz "
+                        "(ekransız Linux'ta kendiliğinden seçilir)")
     a = p.parse_args()
+    if a.terminal and not a.whatsapp_bagla:
+        p.error("--terminal yalnızca --whatsapp-bagla ile kullanılır")
+    if not (MAC or LINUX):
+        print("Bu betik yalnızca macOS ve Linux'ta çalışır.")
+        return 1
     elle = a.simdi or a.whatsapp_bagla or a.whatsapp_dene
 
     # Aynı anda yalnızca bir kopya çalışır (örneğin elle --simdi ile launchd çakışırsa).
@@ -872,7 +1016,13 @@ def main():
     whatsapp_acik = bool(ayarlar.get("whatsapp_numara"))
 
     if a.whatsapp_bagla:
-        if not whatsapp_bagla():
+        ekran_yok = LINUX and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        try:
+            bagli = whatsapp_bagla(terminal=a.terminal or ekran_yok)
+        except KeyboardInterrupt:
+            print("\nDurduruldu; bağlantı kurulmadı.")
+            return 1
+        if not bagli:
             return 1
         durum.pop("whatsapp_beklet", None)
         durum.pop("son_whatsapp_hatasi", None)
@@ -902,8 +1052,8 @@ def main():
         return 0
 
     if not site_erisilebilir_mi():
-        # Çoğunlukla Mac uykudan yeni uyanmıştır ve ağ henüz yoktur. Chrome açılmaz,
-        # Mac bildirimi gösterilmez; 15 dakika sonra yeniden bakılır.
+        # Çoğunlukla bilgisayar uykudan yeni uyanmıştır ve ağ henüz yoktur. Chrome açılmaz,
+        # bildirim gösterilmez; 15 dakika sonra yeniden bakılır.
         if a.simdi:
             print("İlan tahtasına ulaşılamadı: internet bağlantısını kontrol et.")
             return 1
@@ -924,8 +1074,8 @@ def main():
         esik = simdi.replace(hour=KONTROL_SAATI, minute=0, second=0, microsecond=0)
         if a.simdi or (simdi - esik >= timedelta(hours=HATA_BILDIRIM_SAAT)
                        and gunde_bir_kez(durum, "son_hata_bildirimi", simdi)):
-            mac_bildirimi("Baro ilan tahtası", f"Bugünkü kontrol henüz yapılamadı: {e}. "
-                          f"{TEKRAR_DENEME_DK} dakikada bir kendiliğinden yeniden denenecek.")
+            bildirim("Baro ilan tahtası", f"Bugünkü kontrol henüz yapılamadı: {e}. "
+                     f"{TEKRAR_DENEME_DK} dakikada bir kendiliğinden yeniden denenecek.")
         bekleyen_whatsapp(durum, ayarlar, simdi)
         return 1
 
@@ -962,7 +1112,7 @@ def main():
         kisa += " Sayfa 2'ye de bakılmalı."
     if whatsapp_acik:
         kisa += " Ayrıntılar WhatsApp'ta."
-    mac_bildirimi("Baro ilan tahtası", kisa)
+    bildirim("Baro ilan tahtası", kisa)
 
     if whatsapp_acik:
         durum["whatsapp_bekleyen"] = {"metin": mesaj, "anahtarlar": [v["anahtar"] for v in bekleyen]}

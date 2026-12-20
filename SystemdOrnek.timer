@@ -1,0 +1,16 @@
+# Baro İlan Takibi: Linux için systemd zamanlayıcısı.
+# macOS'taki launchd ayarıyla aynıdır: saat 05.00'te, açılıştan kısa süre sonra ve her
+# 15 dakikada bir. Bilgisayar 05.00'te kapalı ya da uykudaysa kaçırılan çalışma açılışta yapılır.
+[Unit]
+Description=Baro ilan tahtası takibi zamanlayıcısı
+
+[Timer]
+Unit=baroilantakibi.service
+OnCalendar=*-*-* 05:00:00
+Persistent=true
+OnStartupSec=1min
+OnUnitActiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

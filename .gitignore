@@ -8,3 +8,5 @@
 !BaroIlanTakibi.py
 !AyarlarOrnek.json
 !LaunchAgentOrnek.plist
+!SystemdOrnek.service
+!SystemdOrnek.timer
