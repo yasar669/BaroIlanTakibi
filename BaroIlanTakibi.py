@@ -1,0 +1,984 @@
+#!/usr/bin/env python3
+"""Konya Barosu ilan tahtası takibi.
+
+Günde bir kez ilan tahtasının ilk sayfasını okur ve yalnızca işveren ilanlarını
+(avukat ya da hukuk bürosunun eleman aradığı ilanları) bildirir. İş arayanların
+ilanları ve gider ortağı ilanları hiçbir yerde gösterilmez, bilgileri saklanmaz.
+
+Sayfa, sitenin herkese açık arayüzü üzerinden başsız (headless) Chrome ile açılır.
+Betik ilan tahtasına yalnızca bakar: ilan vermez, ilan silmez, form göndermez.
+
+Bildirim üç yere gider: Mac bildirimi (kısa), İşBulma'daki kayıt dosyası ve
+Ayarlar.json'da numara varsa kullanıcının kendine WhatsApp mesajı.
+
+WhatsApp mesajı (20 Aralık 2026'dan beri) WhatsApp uygulaması açılmadan, ekranda pencere
+açmayan başsız (headless) bir Chrome'da WhatsApp Web üzerinden gönderilir. Chrome, ağ
+portu açmadan bir boru (pipe) üzerinden yönetilir; tuş olayları doğrudan sayfaya gider.
+Bu yüzden Erişilebilirlik ve Otomasyon izni gerekmez, Mac'in boşta kalması beklenmez ve
+mesaj Mac kullanılırken ya da ekran kilitliyken de kullanıcının işini bölmeden gider.
+WhatsApp Web oturumu bu klasördeki WhatsAppProfili adlı ayrı Chrome profilinde saklanır;
+kullanıcının kendi Chrome'una dokunulmaz. Oturum ilk seferde (ya da telefondan "Bağlı
+cihazlar" listesinden çıkarılırsa) bir kez, ekranda açılan bir pencerede QR kodu
+telefonla okutularak kurulur (--whatsapp-bagla). Oturum yokken betik WhatsApp'ı saatte bir
+dener ve durumu günde bir kez Mac bildirimiyle haber verir.
+Enter'dan sonra mesajın yazı kutusundan çıkıp sohbette saat simgesi olmadan (sunucuya
+ulaşmış olarak) göründüğüne bakılır; mesaj kutuda duruyorsa gönderildi sayılmaz ve
+yeniden denenir. Mesaj gittikten sonra sohbet okunmadı olarak işaretlenir, böylece
+telefonda sohbetin yanında yeşil nokta görünür.
+
+Zamanlama (16 Aralık 2026'da yeniden düzenlendi): macOS launchd bu betiği saat 05.00'te,
+oturum açılışında ve ayrıca her 15 dakikada bir başlatır. Her başlatmada betik yalnızca
+yapılacak bir iş olup olmadığına bakar; yoksa bir saniyeden kısa sürede çıkar.
+- Günün kontrolü 05.00'ten sonra bir kez yapılır. Ağ yoksa (Mac uykudan yeni uyanmışsa)
+  Chrome hiç açılmaz, 15 dakika sonra yeniden bakılır. Sayfa okunamazsa TEKRAR_DENEME_DK
+  dakika sonra yeniden denenir; böylece başarısız bir gün ertesi sabaha kalmaz.
+- Gönderilmemiş WhatsApp mesajı varsa her başlatmada bir kez gönderilmeye çalışılır;
+  gönderilemezse bir sonraki başlatmada yeniden denenir. Uzun süre açık kalan süreç
+  olmadığı için betik güncellemeleri bir sonraki başlatmada kendiliğinden geçerli olur.
+Mac birkaç gün kapalı kalsa da ilk sayfa yaklaşık dört günlük ilanı tuttuğu için ilan kaçmaz.
+
+Elle çalıştırma:            python3 BaroIlanTakibi.py --simdi
+WhatsApp Web'i bağlama:     python3 BaroIlanTakibi.py --whatsapp-bagla
+Kendine deneme mesajı:      python3 BaroIlanTakibi.py --whatsapp-dene
+"""
+import argparse
+import fcntl
+import hashlib
+import html
+import json
+import os
+import plistlib
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+from urllib.parse import quote
+
+URL = "https://www.konyabarosu.org.tr/iletisim/ilantahtasi/"
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+KONTROL_SAATI = 5
+TEKRAR_DENEME_DK = 45   # sayfa okunamazsa bir sonraki deneme en erken bu kadar sonra
+HATA_BILDIRIM_SAAT = 3  # kontrol 05.00'ten bu kadar saat sonra hâlâ yapılamadıysa haber verilir
+EN_FAZLA_ILAN = 10
+
+WHATSAPP_WEB = "https://web.whatsapp.com/"
+SOHBET_SURESI_SN = 180     # WhatsApp Web'in açılıp sohbeti göstermesi için en fazla
+GONDERIM_SURESI_SN = 90    # Enter'dan sonra mesajın sunucuya ulaşması için en fazla
+BAGLA_SURESI_DK = 10       # QR kodunun okutulması için beklenen süre
+ESITLEME_SURESI_DK = 10    # QR okutulduktan sonra ilk eşitlemeye tanınan ek süre
+BAGLANDI_BEKLEME_SN = 60   # sohbet listesi göründükten sonra pencerenin açık kalacağı süre
+OTURUM_YOK_BEKLEME_DK = 60  # oturum yokken WhatsApp bu kadar dakikada bir denenir
+OTURUM_YOK = "WhatsApp Web oturumu açık değil (QR kodu bir kez telefonla okutulmalı)"
+GITMEDI = "Enter'a basıldı ama mesaj gitmedi, WhatsApp Web'in yazı kutusunda duruyor"
+
+KLASOR = Path(__file__).resolve().parent
+DURUM = KLASOR / "Durum.json"
+AYARLAR = KLASOR / "Ayarlar.json"
+SON_MESAJ = KLASOR / "SonMesaj.txt"
+KILIT = KLASOR / "Kilit"
+WHATSAPP_PROFILI = KLASOR / "WhatsAppProfili"  # yalnızca WhatsApp Web oturumu için ayrı profil
+BAGLA_KOMUTU = f'python3 "{Path(__file__).resolve()}" --whatsapp-bagla'
+
+# ---------------------------------------------------------------- sınıflandırma
+# Karşılaştırma, Türkçe karakterleri katlanmış küçük harfli metin üzerinde yapılır
+# ("ARANIYOR", "aranıyor" ve "araniyor" aynı sayılır).
+KATLA = str.maketrans("ıığşçöüâîû", "iigscouaiu")
+
+
+def katla(s):
+    return s.replace("İ", "i").replace("I", "i").lower().translate(KATLA)
+
+
+GIDER = re.compile(r"gider ortag|kiralik|\bodam|ofis paylas|devren")
+ADAY = re.compile(
+    r"ariyorum|aramaktayim|arayisindayim|arayisim\b|mezunuyum|mezun oldum|istiyorum|"
+    r"bulunmaktayim|calisabilecegim|staj yeri|yasindayim|ogrencisiyim|calisiyorum\b"
+)
+ISVEREN = re.compile(
+    r"ariyoruz|araniyor|aranmaktadir|aramaktayiz|arayisimiz|bunyemiz|buromuz|"
+    r"ofisimiz|alinacaktir|ihtiyacimiz|basvurularinizi|ozgecmislerinizi"
+)
+PERSONEL = re.compile(
+    r"katip|sekreter|buro personel|eleman|asistan|cagri merkez|call center|"
+    r"tahsilat|icra takip|ofis gorevli|temizlik|part ?time|yari zamanli|deneyim aranmaz"
+)
+OGRENCI = re.compile(r"ogrenci|fakulte|yetistirilmek")
+MERKEZ_DISI = re.compile(
+    r"\b(kulu|eregli|aksehir|beysehir|seydisehir|ilgin|cihanbeyli|karapinar|cumra|"
+    r"sarayonu|kadinhani|bozkir|hadim|yunak|altinekin|huyuk|doganhisar)\b"
+)
+
+
+def siniflandir(ilan):
+    metin = katla(f'{ilan["baslik"]} {ilan["detay"]}')
+    if GIDER.search(metin):
+        return "GiderOrtagi"
+    a, i = len(ADAY.findall(metin)), len(ISVEREN.findall(metin))
+    return "Isveren" if i > a else "Aday" if a > i else "Belirsiz"
+
+
+def uygunluk(ilan):
+    metin = katla(f'{ilan["baslik"]} {ilan["detay"]}')
+    if MERKEZ_DISI.search(metin):
+        return 2, "Merkez ilçeler dışında"
+    if PERSONEL.search(metin) or OGRENCI.search(metin):
+        return 0, "Sana uygun olabilir (kâtip, sekreter, büro personeli ya da öğrenci arıyor)"
+    return 1, "Avukat veya stajyer avukat arıyor"
+
+# ---------------------------------------------------------------- sayfayı okuma
+
+
+def temiz(s):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s))).strip()
+
+
+def gizli_mi(oznitelikler):
+    # Angular, gizlediği öğeye "ng-hide" sınıfını ekler; öznitelik adı değil sınıf kontrol edilir.
+    m = re.search(r'class="([^"]*)"', oznitelikler)
+    return bool(m) and re.search(r"\bng-hide\b", m.group(1)) is not None
+
+
+def site_erisilebilir_mi():
+    # Chrome'u açmadan önce sayfanın kendisine (yaklaşık 10 KB) tek bir istek atılır.
+    # Mac uykudan yeni uyandığında ağ henüz hazır olmayabilir; bu durumda Chrome boşuna
+    # açılmaz, bir sonraki başlatmada yeniden bakılır.
+    try:
+        istek = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(istek, timeout=15) as yanit:
+            return yanit.status == 200
+    except Exception:
+        return False
+
+
+def chrome_calistir(profil, sure_ms, zaman_asimi):
+    # Chrome kendi alt süreçlerini açtığı için ayrı bir süreç grubunda başlatılır;
+    # takılırsa grubun tamamı kapatılır, geride süreç kalmaz.
+    #
+    # Çıktı boru (pipe) yerine geçici bir dosyaya yazılır. Boru kullanıldığında Chrome
+    # kapandıktan sonra boruyu açık tutan bir yardımcı süreç kalırsa okuma hiç bitmiyor
+    # ve zaman aşımına düşülüyordu (15 Aralık 2026). Dosyada yalnızca Chrome'un ana
+    # sürecinin bitmesi beklenir.
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as cikti:
+        p = subprocess.Popen(
+            # Resimler ve Chrome'un arka plan hizmetleri kapalıdır: ilanlar yine okunur,
+            # okuma daha kısa sürer ve daha az işlemci kullanır.
+            [CHROME, "--headless=new", "--disable-gpu", "--no-first-run",
+             "--blink-settings=imagesEnabled=false", "--disable-extensions", "--mute-audio",
+             "--disable-background-networking", "--disable-component-update", "--disable-sync",
+             "--no-default-browser-check", "--disable-breakpad",
+             f"--user-data-dir={profil}", f"--virtual-time-budget={sure_ms}",
+             "--dump-dom", URL],
+            stdout=cikti, stderr=subprocess.DEVNULL, start_new_session=True,
+        )
+        try:
+            p.wait(timeout=zaman_asimi)
+        except subprocess.TimeoutExpired:
+            pass
+        finally:
+            # Ana süreç bitmiş olsa da grupta kalan süreç varsa kapatılır. macOS, grubun
+            # lideri bitmiş (zombi) ve grupta başka süreç kalmamışsa "Operation not
+            # permitted" verir; 15 Aralık'taki çökme buydu. Bu durumda kapatılacak bir
+            # şey kalmamıştır, hata yok sayılır.
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except (PermissionError, ProcessLookupError):
+                pass
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+        cikti.seek(0)
+        return cikti.read()
+
+
+def sayfayi_al(deneme=2):
+    for i in range(deneme):
+        profil = tempfile.mkdtemp(prefix="BaroChrome")
+        try:
+            dom = chrome_calistir(profil, 20000 + i * 10000, 75 + i * 15)
+        finally:
+            shutil.rmtree(profil, ignore_errors=True)
+        if 'ng-repeat="ilan in IlanListesi"' in dom and "fa-calendar" in dom:
+            return dom
+        if i + 1 < deneme:
+            time.sleep(20)
+    raise RuntimeError("ilan listesi okunamadı (site yanıt vermedi ya da sayfa değişmiş olabilir)")
+
+
+def alan(blok, ad):
+    m = re.search(re.escape(ad) + r"\s*</th>\s*<td([^>]*)>(.*?)</td>", blok, flags=re.S)
+    if not m or gizli_mi(m.group(1)):
+        return ""  # gizli (üye girişi gerektiren) alan okunmaz
+    return temiz(m.group(2))
+
+
+def ilanlari_ayir(dom):
+    ilanlar = []
+    for b in re.split(r'ng-repeat="ilan in IlanListesi"', dom)[1:]:
+        bas = re.search(r'class="ng-binding">\s*<span[^>]*>.*?</span>(.*?)</div>', b, flags=re.S)
+        tarih = re.search(r'fa-calendar"></i>&nbsp;([\d/]+)', b)
+        uyari = re.search(r'<tr (ng-show="\(ilan\.ILAN_TURU_ID == 1[^"]*"[^>]*)>', b)
+        uye_girisli = bool(uyari) and not gizli_mi(uyari.group(1))
+        ust = temiz(bas.group(1)) if bas else ""
+        veren, _, baslik = ust.partition(" / ")
+        ilan = {
+            "tarih": tarih.group(1).replace("/", ".") if tarih else "",
+            "veren": veren.strip(),
+            "baslik": baslik.strip(),
+            "detay": "" if uye_girisli else alan(b, "İlan Detayı"),
+            "telefon": "" if uye_girisli else alan(b, "Telefon"),
+            "eposta": "" if uye_girisli else alan(b, "E-Posta"),
+        }
+        ilan["anahtar"] = hashlib.sha1(
+            f'{ilan["tarih"]}|{ilan["veren"]}|{ilan["baslik"]}'.encode()).hexdigest()[:16]
+        ilan["tur"] = siniflandir(ilan)
+        ilanlar.append(ilan)
+    return ilanlar
+
+# ---------------------------------------------------------------- mesaj
+
+
+def mesaj_olustur(liste, belirsiz, kacirma, simdi):
+    satirlar = [f"*Konya Barosu ilan tahtası, {simdi:%d.%m.%Y}*"]
+    if not liste:
+        satirlar.append("Bugün yeni işveren ilanı yok.")
+    else:
+        liste = sorted(liste, key=lambda x: uygunluk(x)[0])
+        satirlar.append(f"Yeni işveren ilanı: {len(liste)}")
+        for n, x in enumerate(liste[:EN_FAZLA_ILAN], 1):
+            satirlar.append("")
+            satirlar.append(f'{n}) *{x["veren"]}*: {x["baslik"]} ({x["tarih"]})')
+            satirlar.append(f"Durum: {uygunluk(x)[1]}")
+            if x["detay"]:
+                d = x["detay"]
+                satirlar.append(d if len(d) <= 220 else d[:217].rstrip() + "...")
+            iletisim = " / ".join(v for v in (x["telefon"], x["eposta"]) if v)
+            if iletisim:
+                satirlar.append(f"İletişim: {iletisim}")
+        if len(liste) > EN_FAZLA_ILAN:
+            satirlar.append(f"\nVe {len(liste) - EN_FAZLA_ILAN} ilan daha; ilan tahtasına bakılmalı.")
+    if belirsiz:
+        satirlar.append(f"\nNot: {belirsiz} ilanın işveren ilanı mı iş arama ilanı mı olduğu "
+                        "ayırt edilemedi, bu yüzden gönderilmedi.")
+    if kacirma:
+        satirlar.append("\nUyarı: Son kontrolden beri 15'ten fazla ilan gelmiş olabilir; "
+                        "ilan tahtasının 2. sayfasına elle bakılmalı.")
+    satirlar.append(f"\nİlan tahtası: {URL}")
+    return "\n".join(satirlar)
+
+# ---------------------------------------------------------------- bildirim kanalları
+
+
+def osascript(betik, zaman_asimi=60):
+    try:
+        r = subprocess.run(["osascript", "-e", betik], capture_output=True, text=True,
+                           timeout=zaman_asimi)
+        return r.returncode, r.stdout.strip(), r.stderr.strip()
+    except subprocess.TimeoutExpired:
+        return 1, "", "zaman aşımı"
+
+
+def mac_bildirimi(baslik, mesaj):
+    guvenli = lambda s: s.replace("\\", "").replace('"', "'")
+    osascript(f'display notification "{guvenli(mesaj)}" with title "{guvenli(baslik)}"')
+
+# ---------------------------------------------------------------- Chrome denetimi
+
+
+def chrome_kullanici_araci():
+    # Başsız Chrome kendini "HeadlessChrome" olarak tanıtır; WhatsApp Web'e normal Chrome
+    # gibi görünmesi için tarayıcı kimliği sürüm numarasıyla birlikte elle verilir. Görünür
+    # pencerede de aynı kimlik kullanılır, böylece bağlanan cihaz her iki kipte aynı görünür.
+    try:
+        with open(Path(CHROME).parents[1] / "Info.plist", "rb") as f:
+            surum = plistlib.load(f)["CFBundleShortVersionString"].split(".")[0]
+    except (OSError, KeyError, ValueError, plistlib.InvalidFileException):
+        surum = "150"
+    return ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+            f"(KHTML, like Gecko) Chrome/{surum}.0.0.0 Safari/537.36")
+
+
+class Chrome:
+    """Chrome'u DevTools protokolüyle, ağ portu açmadan iki boru (pipe) üzerinden yönetir.
+
+    --remote-debugging-pipe ile Chrome komutları 3 numaralı dosya tanıtıcısından okur,
+    yanıtları 4 numaralıya yazar; her ileti NUL karakteriyle biten bir JSON'dur. Port
+    açılmadığı için Mac'teki başka bir program bu Chrome'a, dolayısıyla WhatsApp oturumuna
+    bağlanamaz. Yalnızca Python'un kendi kütüphanesi kullanılır, ek paket gerekmez.
+    Tuş ve fare olayları işletim sistemine değil doğrudan sayfaya gider; bu yüzden
+    Erişilebilirlik izni gerekmez ve kullanıcının o an yazdığı yere hiçbir şey karışmaz.
+    """
+
+    def __init__(self, profil, gorunur=False, adres="about:blank"):
+        profil.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(profil, 0o700)  # oturum bilgileri yalnızca bu kullanıcı tarafından okunur
+        cr_oku, biz_yaz = os.pipe()
+        biz_oku, cr_yaz = os.pipe()
+        # Chrome'un uçları 3 ve 4 numaraya taşınacağı için önce 10'dan büyük numaralara
+        # alınır; aksi halde os.pipe()'ın verdiği numara 3 ya da 4 olursa çakışırdı.
+        yuksek = []
+        for f in (cr_oku, cr_yaz):
+            h = fcntl.fcntl(f, fcntl.F_DUPFD, 10)
+            os.set_inheritable(h, False)
+            os.close(f)
+            yuksek.append(h)
+        arg = [CHROME, "--remote-debugging-pipe", f"--user-data-dir={profil}",
+               "--no-first-run", "--no-default-browser-check", "--use-mock-keychain",
+               "--deny-permission-prompts", "--disable-extensions", "--disable-sync",
+               "--disable-blink-features=AutomationControlled", "--disable-breakpad",
+               f"--user-agent={chrome_kullanici_araci()}"]
+        if gorunur:
+            arg += ["--window-size=1100,820", f"--app={adres}"]
+        else:
+            arg += ["--headless=new", "--window-size=1280,900", "--mute-audio", adres]
+        eylemler = [(os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
+                    (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0),
+                    (os.POSIX_SPAWN_OPEN, 2, os.devnull, os.O_WRONLY, 0),
+                    (os.POSIX_SPAWN_DUP2, yuksek[0], 3),
+                    (os.POSIX_SPAWN_DUP2, yuksek[1], 4)]
+        try:
+            # Ayrı süreç grubunda başlatılır; kapanışta grubun tamamı kapatılır, geride
+            # Chrome süreci kalmaz.
+            self.pid = os.posix_spawn(CHROME, arg, dict(os.environ), file_actions=eylemler,
+                                      setpgroup=0)
+        except OSError:
+            for f in (biz_yaz, biz_oku):
+                os.close(f)
+            raise
+        finally:
+            for h in yuksek:
+                os.close(h)
+        self.yaz, self.oku = biz_yaz, biz_oku
+        self.tampon = b""
+        self.no = 0
+        self.oturum = None
+
+    def _ileti_oku(self, bitis):
+        while b"\0" not in self.tampon:
+            kalan = bitis - time.time()
+            if kalan <= 0:
+                raise TimeoutError("Chrome yanıt vermedi")
+            if select.select([self.oku], [], [], kalan)[0]:
+                parca = os.read(self.oku, 1 << 20)
+                if not parca:
+                    raise ConnectionError("Chrome kapandı")
+                self.tampon += parca
+        ham, _, self.tampon = self.tampon.partition(b"\0")
+        return json.loads(ham)
+
+    def komut(self, yontem, params=None, sayfaya=True, sure=30):
+        self.no += 1
+        ileti = {"id": self.no, "method": yontem, "params": params or {}}
+        if sayfaya and self.oturum:
+            ileti["sessionId"] = self.oturum
+        veri = json.dumps(ileti).encode() + b"\0"
+        while veri:
+            veri = veri[os.write(self.yaz, veri):]
+        bitis = time.time() + sure
+        while True:
+            yanit = self._ileti_oku(bitis)
+            if yanit.get("id") == self.no:
+                if "error" in yanit:
+                    raise RuntimeError(f'{yontem}: {yanit["error"].get("message")}')
+                return yanit.get("result", {})
+
+    def sayfaya_baglan(self):
+        bitis = time.time() + 20
+        while True:
+            hedefler = self.komut("Target.getTargets", sayfaya=False)["targetInfos"]
+            sayfa = next((h for h in hedefler if h["type"] == "page"), None)
+            if sayfa:
+                break
+            if time.time() > bitis:
+                raise RuntimeError("Chrome'da sayfa açılmadı")
+            time.sleep(0.5)
+        self.oturum = self.komut("Target.attachToTarget",
+                                 {"targetId": sayfa["targetId"], "flatten": True},
+                                 sayfaya=False)["sessionId"]
+        # Başsız pencere odakta sayılır; WhatsApp Web yazı kutusunu buna göre etkin tutar.
+        self.komut("Emulation.setFocusEmulationEnabled", {"enabled": True})
+
+    def js(self, ifade, sure=30):
+        r = self.komut("Runtime.evaluate", {"expression": ifade, "returnByValue": True,
+                                            "awaitPromise": True}, sure=sure)
+        if "exceptionDetails" in r:
+            raise RuntimeError(f'sayfa betiği hata verdi: {r["exceptionDetails"].get("text")}')
+        return r.get("result", {}).get("value")
+
+    def tus(self, ad, kod, metin=""):
+        for tur in ("keyDown", "keyUp"):
+            p = {"type": tur, "key": ad, "code": ad, "windowsVirtualKeyCode": kod,
+                 "nativeVirtualKeyCode": kod}
+            if tur == "keyDown" and metin:
+                p["text"] = metin
+            self.komut("Input.dispatchKeyEvent", p)
+
+    def tikla(self, nokta, dugme="left"):
+        x, y = nokta["x"], nokta["y"]
+        self.komut("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        for tur in ("mousePressed", "mouseReleased"):
+            self.komut("Input.dispatchMouseEvent", {"type": tur, "x": x, "y": y,
+                                                    "button": dugme, "clickCount": 1})
+
+    def kapat(self):
+        # Önce Chrome'dan kendisini kapatması istenir (profil düzgün kaydedilsin diye);
+        # kapanmazsa süreç grubu zorla kapatılır.
+        try:
+            self.komut("Browser.close", sayfaya=False, sure=10)
+        except Exception:
+            pass
+        bitis = time.time() + 15
+        while time.time() < bitis:
+            try:
+                if os.waitpid(self.pid, os.WNOHANG)[0]:
+                    break
+            except ChildProcessError:
+                break
+            time.sleep(0.2)
+        try:
+            os.killpg(self.pid, signal.SIGKILL)
+        except (PermissionError, ProcessLookupError):
+            pass  # grupta kapatılacak süreç kalmamış
+        try:
+            os.waitpid(self.pid, 0)
+        except ChildProcessError:
+            pass
+        for f in (self.yaz, self.oku):
+            try:
+                os.close(f)
+            except OSError:
+                pass
+
+# ---------------------------------------------------------------- WhatsApp Web
+
+# Sayfanın o anki durumunu tek seferde okur. Seçiciler WhatsApp Web'in yıllardır değişmeyen
+# kimliklerine dayanır (#main, #pane-side, footer'daki yazı kutusu, gönderilen mesajlarda
+# "true_" ile başlayan data-id, bekleyen mesajdaki saat simgesi msg-time).
+DURUM_JS = r"""(() => {
+  const q = s => document.querySelector(s);
+  const yazi = e => e ? (e.innerText || '').replace(/[‎‏]/g, '').trim() : '';
+  const kutu = q('#main footer [contenteditable="true"]')
+            || q('footer [contenteditable="true"][role="textbox"]');
+  const giden = [...document.querySelectorAll('#main [data-id^="true_"], #main .message-out')];
+  const son = giden[giden.length - 1];
+  const sonKimlik = son ? ((son.closest('[data-id]') || son).getAttribute('data-id') || '') : '';
+  const pencere = q('[role="dialog"]') || q('[data-animate-modal-popup="true"]');
+  const baslik = q('#main header span[dir="auto"][title]') || q('#main header span[dir="auto"]');
+  let durum = 'yukleniyor';
+  if (location.pathname.startsWith('/login') || q('[data-ref] canvas') || q('canvas[data-ref]')) {
+    durum = 'giris';
+  } else if (kutu) {
+    durum = 'sohbet';
+  } else if (q('#pane-side') || q('#side')) {
+    durum = 'liste';
+  }
+  return {
+    durum,
+    kutu: kutu ? yazi(kutu) : null,
+    son_giden: son ? yazi(son).slice(0, 600) : '',
+    son_kimlik: sonKimlik,
+    bekliyor: son ? !!son.querySelector('[data-icon="msg-time"], [aria-label*="Beklemede"], '
+                                        + '[aria-label*="Pending"]') : false,
+    pencere: yazi(pencere).slice(0, 200),
+    baslik: baslik ? (baslik.getAttribute('title') || yazi(baslik)) : ''
+  };
+})()"""
+
+KUTUYA_ODAKLAN_JS = r"""(() => {
+  const k = document.querySelector('#main footer [contenteditable="true"]')
+         || document.querySelector('footer [contenteditable="true"][role="textbox"]');
+  if (!k) return false;
+  k.focus();
+  const s = getSelection();
+  s.selectAllChildren(k);
+  s.collapseToEnd();
+  return true;
+})()"""
+
+GONDER_DUGMESI_JS = r"""(() => {
+  const i = document.querySelector('#main footer [data-icon="wds-ic-send-filled"], '
+                                   + '#main footer [data-icon="send"]');
+  const b = (i && i.closest('button, [role="button"]'))
+         || document.querySelector('#main footer button[aria-label="Gönder"], '
+                                   + '#main footer button[aria-label="Send"]');
+  if (!b) return null;
+  const r = b.getBoundingClientRect();
+  return r.width ? {x: r.x + r.width / 2, y: r.y + r.height / 2} : null;
+})()"""
+
+# Sohbet listesinde açık sohbetin satırı: önce seçili satır, bulunamazsa başlığı aynı olan.
+SOHBET_SATIRI_JS = r"""((baslik) => {
+  let e = document.querySelector('#pane-side [aria-selected="true"]');
+  if (!e && baslik) {
+    e = [...document.querySelectorAll('#pane-side span[title]')]
+          .find(s => s.getAttribute('title') === baslik);
+  }
+  if (!e) return null;
+  e.scrollIntoView({block: 'center'});
+  const r = e.getBoundingClientRect();
+  return r.width ? {x: r.x + r.width / 2, y: r.y + r.height / 2} : null;
+})(%s)"""
+
+# Açılan menüde adı birebir eşleşen öğe. Yalnızca tam adla aranır; böylece aynı menüdeki
+# "Sohbeti sil" gibi öğelere yanlışlıkla basılamaz.
+MENU_OGESI_JS = r"""((adlar) => {
+  const ad = e => (e.innerText || '').replace(/[‎‏]/g, '').trim();
+  const adaylar = [...document.querySelectorAll('li, [role="menuitem"], [role="button"]')]
+                    .filter(e => e.offsetParent !== null && adlar.includes(ad(e)));
+  const e = adaylar[adaylar.length - 1];
+  if (!e) return null;
+  const r = e.getBoundingClientRect();
+  return r.width ? {x: r.x + r.width / 2, y: r.y + r.height / 2} : null;
+})(%s)"""
+
+OTURUM_ACIK_KALSIN_JS = r"""(() => {
+  const k = document.querySelector('#auto-logout-toggle');
+  if (k && !k.checked) { k.click(); return 'isaretlendi'; }
+  return k ? 'zaten' : 'yok';
+})()"""
+
+
+def sade(s):
+    # WhatsApp kalın yazı yıldızlarını biçime çevirir; karşılaştırma yıldızsız ve tek
+    # boşluklu metin üzerinde yapılır.
+    return re.sub(r"\s+", " ", (s or "").replace("*", "")).strip()
+
+
+def okunmadi_isaretle(c, baslik):
+    """Açık sohbeti okunmadı olarak işaretler ve kapatır.
+
+    Kendi gönderdiğin mesaj WhatsApp'ta okunmuş sayıldığı için ne bildirim gelir ne de
+    sayı çıkar. Okunmadı işareti sayesinde telefonda sohbetin yanında yeşil nokta görünür.
+    İşaret, sohbet listesinde sağ tıklanınca açılan menüden konur; ardından sohbet Esc ile
+    kapatılır. Mesaj zaten gitmiş olduğundan buradaki bir hata yalnızca günlüğe yazılır,
+    mesaj yeniden gönderilmez.
+    """
+    try:
+        satir = c.js(SOHBET_SATIRI_JS % json.dumps(baslik))
+        if not satir:
+            gunluk("Sohbet okunmadı olarak işaretlenemedi (sohbet listede bulunamadı); "
+                   "mesaj yine de gönderildi")
+            return
+        c.tikla(satir, "right")
+        time.sleep(1.5)
+        oge = c.js(MENU_OGESI_JS % json.dumps(
+            ["Okunmadı olarak işaretle", "Mark as unread", "Mark as Unread"], ensure_ascii=False))
+        if not oge:
+            c.tus("Escape", 27)
+            gunluk("Sohbet okunmadı olarak işaretlenemedi (menüde öğe bulunamadı); "
+                   "mesaj yine de gönderildi")
+            return
+        c.tikla(oge)
+        time.sleep(2)
+        c.tus("Escape", 27)  # sohbet açık kalırsa işaret kalkabilir
+    except Exception as e:
+        gunluk(f"Sohbet okunmadı olarak işaretlenemedi ({e}); mesaj yine de gönderildi")
+
+
+def whatsapp_gonder(numara, metin):
+    """Mesajı başsız Chrome'da WhatsApp Web üzerinden verilen numaraya gönderir.
+
+    Ekranda pencere açılmaz, WhatsApp uygulaması açılmaz, kullanıcının işi bölünmez.
+    Başarılıysa None, değilse nedenini döndürür. Mesaj, WhatsApp Web'in yazı kutusundan
+    çıkıp sohbette saat simgesi olmadan görününce gönderilmiş sayılır.
+    """
+    url = f"{WHATSAPP_WEB}send?phone={numara}&text={quote(metin, safe='')}"
+    ilk_satir = sade(metin.splitlines()[0])
+    try:
+        c = Chrome(WHATSAPP_PROFILI)
+    except OSError as e:
+        return f"Chrome başlatılamadı ({e})"
+    try:
+        c.sayfaya_baglan()
+        c.komut("Page.navigate", {"url": url})
+        # 1) Sohbetin açılması ve mesajın yazı kutusuna gelmesi beklenir.
+        bitis = time.time() + SOHBET_SURESI_SN
+        d, giris_sayisi = {}, 0
+        while True:
+            time.sleep(2)
+            d = c.js(DURUM_JS) or {}
+            giris_sayisi = giris_sayisi + 1 if d.get("durum") == "giris" else 0
+            if giris_sayisi >= 2:  # yükleme sırasındaki bir anlık görüntüye güvenilmez
+                return OTURUM_YOK
+            if d.get("durum") == "sohbet" and ilk_satir in sade(d.get("kutu")):
+                break
+            if time.time() > bitis:
+                if d.get("pencere"):
+                    return f"sohbet açılmadı, WhatsApp Web şunu gösterdi: {d['pencere']}"
+                if d.get("durum") == "sohbet":
+                    return "sohbet açıldı ama mesaj yazı kutusuna gelmedi"
+                return f"WhatsApp Web {SOHBET_SURESI_SN} saniyede sohbeti açamadı"
+        onceki_kimlik = d.get("son_kimlik", "")
+        baslik = d.get("baslik", "")
+        time.sleep(1)
+
+        # 2) Enter'a basılır. Tuş doğrudan sayfaya gider, ekrana ya da klavyeye dokunmaz.
+        c.js(KUTUYA_ODAKLAN_JS)
+        c.tus("Enter", 13, "\r")
+        gonderme_zamani = time.time()
+        dugmeye_basildi = False
+        bitis = gonderme_zamani + GONDERIM_SURESI_SN
+        while time.time() < bitis:
+            time.sleep(1.5)
+            d = c.js(DURUM_JS) or {}
+            if ilk_satir in sade(d.get("kutu")):
+                # Mesaj hâlâ yazı kutusunda. Enter işe yaramadıysa bir kez Gönder düğmesine basılır.
+                if not dugmeye_basildi and time.time() - gonderme_zamani > 5:
+                    nokta = c.js(GONDER_DUGMESI_JS)
+                    if nokta:
+                        c.tikla(nokta)
+                    dugmeye_basildi = True
+                continue
+            yeni = ilk_satir in sade(d.get("son_giden")) and (
+                not onceki_kimlik or d.get("son_kimlik") != onceki_kimlik)
+            if yeni and not d.get("bekliyor"):
+                break  # mesaj sohbette ve sunucuya ulaşmış
+        else:
+            if ilk_satir in sade(d.get("kutu")):
+                return GITMEDI
+            if ilk_satir in sade(d.get("son_giden")):
+                # Mesaj WhatsApp Web'in kuyruğunda; Chrome bir sonraki açılışında gönderir.
+                # Yeniden gönderilmez, yoksa aynı mesaj iki kez gidebilir.
+                gunluk("Mesaj sohbete düştü ama saat simgesi kalkmadı (sunucuya ulaşması "
+                       "gecikiyor); gönderildi sayıldı")
+            else:
+                gunluk("Gönderim doğrulanamadı (yazı kutusu boşaldı ama mesaj sohbette "
+                       "görülemedi); gönderildi sayıldı")
+                time.sleep(10)
+        okunmadi_isaretle(c, baslik)
+        time.sleep(3)  # işaretin sunucuya ulaşması beklenir
+        return None
+    except (ConnectionError, TimeoutError, RuntimeError, OSError) as e:
+        return f"WhatsApp Web ile gönderim yarıda kaldı ({e})"
+    finally:
+        c.kapat()
+
+
+def whatsapp_bagla():
+    """WhatsApp Web'i, ekranda görünen bir Chrome penceresinde QR koduyla bir kez bağlar.
+
+    Pencere betiğin ayrı Chrome profiliyle (WhatsAppProfili) açılır; kullanıcının kendi
+    Chrome'una dokunulmaz. Telefonla QR kodu okutulunca betik bunu görür, ilk eşitleme
+    bitip sohbet listesi görünene kadar bekler ve pencereyi kendisi kapatır. Başarılıysa
+    True döner.
+
+    İlk eşitleme yarıda kesilirse WhatsApp bu cihazın oturumunu birkaç dakika içinde kapatır
+    (20 Aralık 2026'da yaşandı). Bu yüzden pencere eşitleme sürerken kapatılmaz; Chrome ile
+    kurulan sayfa oturumu düşerse (örneğin sayfa yeniden yüklenirse) sayfaya yeniden bağlanılır.
+    """
+    print("WhatsApp Web için bir Chrome penceresi açılıyor.\n"
+          "Telefonda: WhatsApp > Ayarlar > Bağlı cihazlar > Cihaz bağla, sonra penceredeki "
+          f"QR kodunu okut.\nQR kodu {BAGLA_SURESI_DK} dakika beklenir. Okuttuktan sonra "
+          "\"Sohbetleriniz yükleniyor\" yazısı çıkar: pencereyi kapatma, telefonda WhatsApp "
+          "açık kalsın. Eşitleme bitince pencere kendiliğinden kapanır.", flush=True)
+    try:
+        c = Chrome(WHATSAPP_PROFILI, gorunur=True, adres=WHATSAPP_WEB)
+    except OSError as e:
+        print(f"Chrome başlatılamadı: {e}")
+        return False
+    try:
+        c.sayfaya_baglan()
+        c.komut("Page.bringToFront")
+        bitis = time.time() + BAGLA_SURESI_DK * 60
+        qr_goruldu = okutuldu = False
+        while time.time() < bitis:
+            time.sleep(2)
+            try:
+                d = c.js(DURUM_JS) or {}
+            except RuntimeError:
+                # Sayfa oturumu düştü. Sayfa hâlâ açıksa yeniden bağlanılır. macOS'ta pencere
+                # kapatılınca Chrome çalışmaya devam eder ama sayfa kalmaz; o zaman
+                # sayfaya_baglan RuntimeError verir.
+                try:
+                    c.sayfaya_baglan()
+                except RuntimeError:
+                    print("Pencere kapatıldı; bağlantı tamamlanmadı. Komut yeniden "
+                          "çalıştırılabilir.")
+                    return False
+                continue
+            durum = d.get("durum")
+            if durum == "giris":
+                if okutuldu:
+                    print("Eşitleme tamamlanamadı ve WhatsApp oturumu kapattı; QR kodu yeniden "
+                          "ekranda, bir kez daha okutabilirsin.", flush=True)
+                    okutuldu = False
+                elif not qr_goruldu:
+                    print("QR kodu ekranda; telefonla okutabilirsin.", flush=True)
+                qr_goruldu = True
+                c.js(OTURUM_ACIK_KALSIN_JS)  # kapalıysa oturum Chrome kapanınca silinirdi
+            elif durum == "yukleniyor" and qr_goruldu and not okutuldu:
+                okutuldu = True
+                print("QR kodu okutuldu, sohbetler eşitleniyor. Pencereyi kapatma.", flush=True)
+                bitis = max(bitis, time.time() + ESITLEME_SURESI_DK * 60)
+            elif durum in ("liste", "sohbet"):
+                print(f"WhatsApp Web bağlandı. Eşitlemenin oturması için {BAGLANDI_BEKLEME_SN} "
+                      "saniye bekleniyor, ardından pencere kapanacak.", flush=True)
+                time.sleep(BAGLANDI_BEKLEME_SN)
+                return True
+        print("Süre içinde bağlantı kurulmadı; komut yeniden çalıştırılabilir.")
+        return False
+    except ConnectionError:
+        print("Pencere kapatıldı; bağlantı kurulmadı.")
+        return False
+    except (TimeoutError, RuntimeError, OSError) as e:
+        print(f"Bağlama yarıda kaldı: {e}")
+        return False
+    finally:
+        c.kapat()
+
+
+def kayda_ekle(ayarlar, mesaj):
+    # Yeni işveren ilanları İşBulma klasöründeki kayıt dosyasına da eklenir.
+    yol = ayarlar.get("kayit_dosyasi")
+    if not yol:
+        return
+    try:
+        p = Path(yol)
+        if not p.exists():
+            p.write_text("# Konya Barosu İlan Tahtası: Yeni İşveren İlanları\n\n"
+                         "Bu dosyaya, BaroIlanTakibi betiğinin her gün bulduğu yeni işveren "
+                         "ilanları otomatik olarak eklenir. İş arayanların ilanları eklenmez.\n",
+                         encoding="utf-8")
+        with p.open("a", encoding="utf-8") as f:
+            f.write("\n" + mesaj.replace("*", "") + "\n")
+    except OSError as e:
+        print(f"Kayıt dosyasına yazılamadı: {e}", file=sys.stderr)
+
+# ---------------------------------------------------------------- akış
+
+
+def kontrol_zamani_mi(durum, simdi):
+    # Son kontrol, en son geçilen kontrol saati eşiğinden önce yapıldıysa kontrol zamanı gelmiştir.
+    # Böylece Mac uykudan sabah uyansa bile kaçırılan kontrol yapılır, aynı eşik için
+    # iki kez yapılmaz.
+    esik = simdi.replace(hour=KONTROL_SAATI, minute=0, second=0, microsecond=0)
+    if simdi < esik:
+        esik -= timedelta(days=1)
+    son = durum.get("son_kontrol_zamani")
+    return son is None or datetime.fromisoformat(son) < esik
+
+
+def oku_json(yol, varsayilan):
+    try:
+        return json.loads(yol.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return varsayilan
+
+
+def kaydet(durum):
+    # Önce geçici dosyaya yazılıp sonra yerine konur; yazma sırasında Mac uyusa ya da
+    # süreç kapansa bile Durum.json yarım kalmaz.
+    gecici = DURUM.with_name(DURUM.name + ".yaziliyor")
+    gecici.write_text(json.dumps(durum, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(gecici, DURUM)
+
+
+def gunluk(metin):
+    print(f"{datetime.now():%d.%m.%Y %H:%M} {metin}", flush=True)
+
+
+def gunde_bir_kez(durum, anahtar, simdi):
+    # Betik her 15 dakikada bir başladığı için aynı uyarının günlüğü ve Mac'i
+    # doldurmaması gerekir: verilen anahtar için yalnızca günün ilk seferinde True döner.
+    bugun = simdi.date().isoformat()
+    if durum.get(anahtar) == bugun:
+        return False
+    durum[anahtar] = bugun
+    kaydet(durum)
+    return True
+
+
+def bekleyen_whatsapp(durum, ayarlar, simdi):
+    numara = ayarlar.get("whatsapp_numara")
+    bekleyen = durum.get("whatsapp_bekleyen")
+    if not (numara and bekleyen):
+        return
+    # Oturum yoksa Chrome her 15 dakikada bir boşuna açılmaz; OTURUM_YOK_BEKLEME_DK dakika
+    # beklenir. --whatsapp-bagla bu beklemeyi kaldırır.
+    beklet = durum.get("whatsapp_beklet")
+    if beklet and simdi < datetime.fromisoformat(beklet):
+        return
+    # Mesaj kaybolmaz: gönderilemezse bekleyen olarak kalır, ertesi günün kontrolü
+    # gönderilmemiş ilanları yeni mesaja da ekler.
+    hata = whatsapp_gonder(numara, bekleyen["metin"])
+    if hata:
+        # Mesaj bekleyen olarak kalır ve bir sonraki başlatmada yeniden denenir. Aynı hata
+        # günlüğe ve Mac bildirimine günde bir kez yazılır.
+        if hata == OTURUM_YOK:
+            sonraki = datetime.now() + timedelta(minutes=OTURUM_YOK_BEKLEME_DK)
+            durum["whatsapp_beklet"] = sonraki.isoformat(timespec="seconds")
+            kaydet(durum)
+        if gunde_bir_kez(durum, "son_whatsapp_hatasi", simdi):
+            if hata == OTURUM_YOK:
+                gunluk(f"WhatsApp mesajı gönderilemedi: {hata}. Bağlamak için: {BAGLA_KOMUTU} "
+                       "(o zamana kadar saatte bir yeniden denenecek)")
+                mac_bildirimi("Baro ilan tahtası", "WhatsApp mesajı gönderilemedi: WhatsApp Web "
+                              "oturumu kapalı. Terminal'de betiği --whatsapp-bagla ile çalıştırıp QR "
+                              "kodunu telefonla bir kez okut; mesaj ondan sonra kendiliğinden gider.")
+            else:
+                gunluk(f"WhatsApp mesajı gönderilemedi: {hata} (15 dakikada bir yeniden denenecek)")
+                mac_bildirimi("Baro ilan tahtası", f"WhatsApp mesajı gönderilemedi: {hata}. "
+                              "15 dakikada bir yeniden denenecek.")
+        return
+    for k in bekleyen["anahtarlar"]:
+        if k in durum["gorulen"]:
+            durum["gorulen"][k]["gonderildi"] = True
+    durum.pop("whatsapp_bekleyen")  # buraya yalnızca mesaj gerçekten gönderildiyse gelinir
+    durum.pop("son_whatsapp_hatasi", None)
+    durum.pop("whatsapp_beklet", None)
+    kaydet(durum)
+    gunluk("WhatsApp mesajı gönderildi")
+
+
+def tekrar_denenebilir_mi(durum, simdi):
+    # Sayfa okunamadıysa bir sonraki Chrome denemesi en erken TEKRAR_DENEME_DK dakika sonra
+    # yapılır; site uzun süre yanıt vermezse Chrome her 15 dakikada bir açılmaz.
+    son = durum.get("son_basarisiz_deneme")
+    return son is None or simdi - datetime.fromisoformat(son) >= timedelta(minutes=TEKRAR_DENEME_DK)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--simdi", action="store_true", help="saati beklemeden hemen kontrol et")
+    p.add_argument("--whatsapp-bagla", action="store_true",
+                   help="WhatsApp Web'i ekranda açılan pencerede QR koduyla bir kez bağla")
+    p.add_argument("--whatsapp-dene", action="store_true",
+                   help="WhatsApp Web üzerinden kendine kısa bir deneme mesajı gönder")
+    a = p.parse_args()
+    elle = a.simdi or a.whatsapp_bagla or a.whatsapp_dene
+
+    # Aynı anda yalnızca bir kopya çalışır (örneğin elle --simdi ile launchd çakışırsa).
+    # WhatsApp profilini de aynı anda yalnızca bir Chrome kullanabildiği için bu önemlidir.
+    kilit = open(KILIT, "w")
+    try:
+        fcntl.flock(kilit, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        if elle:
+            print("Betik şu an arka planda çalışıyor (büyük ihtimalle ilan tahtasını okuyor ya da "
+                  "WhatsApp mesajını gönderiyor). Birkaç dakika sonra yeniden dene.")
+        return 0
+
+    simdi = datetime.now()
+    durum = oku_json(DURUM, {"gorulen": {}})
+    ayarlar = oku_json(AYARLAR, {})
+    whatsapp_acik = bool(ayarlar.get("whatsapp_numara"))
+
+    if a.whatsapp_bagla:
+        if not whatsapp_bagla():
+            return 1
+        durum.pop("whatsapp_beklet", None)
+        durum.pop("son_whatsapp_hatasi", None)
+        kaydet(durum)
+        gunluk("WhatsApp Web bağlandı")
+        if durum.get("whatsapp_bekleyen") and whatsapp_acik:
+            print("Gönderilmeyi bekleyen ilan mesajı şimdi arka planda gönderiliyor...", flush=True)
+            bekleyen_whatsapp(durum, ayarlar, simdi)
+        return 0
+    if a.whatsapp_dene:
+        if not whatsapp_acik:
+            print("Ayarlar.json'da whatsapp_numara yok.")
+            return 1
+        print("Deneme mesajı arka planda gönderiliyor (yaklaşık bir dakika sürer)...", flush=True)
+        hata = whatsapp_gonder(ayarlar["whatsapp_numara"],
+                               f"*Baro ilan takibi: deneme mesajı ({simdi:%d.%m.%Y %H:%M})*\n"
+                               "Bu mesaj, ilan mesajlarının WhatsApp uygulaması açılmadan, arka "
+                               "planda WhatsApp Web üzerinden gittiğini doğrulamak için gönderildi.")
+        print(f"Deneme mesajı gönderilemedi: {hata}" if hata else "Deneme mesajı gönderildi.")
+        return 1 if hata else 0
+
+    if not a.simdi and not kontrol_zamani_mi(durum, simdi):
+        bekleyen_whatsapp(durum, ayarlar, simdi)  # gönderilmemiş mesaj varsa
+        return 0
+    if not a.simdi and not tekrar_denenebilir_mi(durum, simdi):
+        bekleyen_whatsapp(durum, ayarlar, simdi)
+        return 0
+
+    if not site_erisilebilir_mi():
+        # Çoğunlukla Mac uykudan yeni uyanmıştır ve ağ henüz yoktur. Chrome açılmaz,
+        # Mac bildirimi gösterilmez; 15 dakika sonra yeniden bakılır.
+        if a.simdi:
+            print("İlan tahtasına ulaşılamadı: internet bağlantısını kontrol et.")
+            return 1
+        if gunde_bir_kez(durum, "son_ag_gunlugu", simdi):
+            gunluk("ilan tahtasına ulaşılamadı (ağ yok ya da site kapalı), 15 dakikada bir yeniden bakılacak")
+        bekleyen_whatsapp(durum, ayarlar, simdi)
+        return 0
+
+    try:
+        ilanlar = ilanlari_ayir(sayfayi_al())
+    except Exception as e:
+        gunluk(f"HATA: {e} ({TEKRAR_DENEME_DK} dakika sonra yeniden denenecek)\n"
+               + traceback.format_exc().rstrip())
+        durum["son_basarisiz_deneme"] = simdi.isoformat(timespec="seconds")
+        kaydet(durum)
+        # İlk başarısızlıkta haber verilmez, çünkü bir sonraki deneme çoğunlukla başarılı olur.
+        # Kontrol saatinden HATA_BILDIRIM_SAAT saat sonra hâlâ yapılamadıysa günde bir kez bildirilir.
+        esik = simdi.replace(hour=KONTROL_SAATI, minute=0, second=0, microsecond=0)
+        if a.simdi or (simdi - esik >= timedelta(hours=HATA_BILDIRIM_SAAT)
+                       and gunde_bir_kez(durum, "son_hata_bildirimi", simdi)):
+            mac_bildirimi("Baro ilan tahtası", f"Bugünkü kontrol henüz yapılamadı: {e}. "
+                          f"{TEKRAR_DENEME_DK} dakikada bir kendiliğinden yeniden denenecek.")
+        bekleyen_whatsapp(durum, ayarlar, simdi)
+        return 1
+
+    durum.pop("son_basarisiz_deneme", None)
+    gorulen = durum["gorulen"]
+    yeniler = [x for x in ilanlar if x["anahtar"] not in gorulen]
+    kacirma = bool(gorulen) and len(yeniler) == len(ilanlar)
+    belirsiz = sum(1 for x in yeniler if x["tur"] == "Belirsiz")
+    for x in yeniler:
+        if x["tur"] == "Isveren":
+            gorulen[x["anahtar"]] = dict(x, gonderildi=False, kayda_yazildi=False)
+        else:
+            # İş arama, gider ortağı ve ayırt edilemeyen ilanlarda kişisel bilgi saklanmaz.
+            gorulen[x["anahtar"]] = {"tarih": x["tarih"], "tur": x["tur"]}
+
+    isveren = [v for v in gorulen.values() if v["tur"] == "Isveren"]
+    bekleyen = [v for v in isveren if not v.get("gonderildi")]
+    mesaj = mesaj_olustur(bekleyen, belirsiz, kacirma, simdi)
+    SON_MESAJ.write_text(mesaj, encoding="utf-8")
+
+    kayda_girecek = [v for v in isveren if not v.get("kayda_yazildi")]
+    if kayda_girecek:
+        kayda_ekle(ayarlar, mesaj_olustur(kayda_girecek, belirsiz, kacirma, simdi))
+        for v in kayda_girecek:
+            v["kayda_yazildi"] = True
+
+    uygun = sum(1 for x in bekleyen if uygunluk(x)[0] == 0)
+    if bekleyen:
+        kisa = f"{len(bekleyen)} yeni işveren ilanı"
+        kisa += f", {uygun} tanesi sana uygun olabilir." if uygun else "."
+    else:
+        kisa = "Bugün yeni işveren ilanı yok."
+    if kacirma:
+        kisa += " Sayfa 2'ye de bakılmalı."
+    if whatsapp_acik:
+        kisa += " Ayrıntılar WhatsApp'ta."
+    mac_bildirimi("Baro ilan tahtası", kisa)
+
+    if whatsapp_acik:
+        durum["whatsapp_bekleyen"] = {"metin": mesaj, "anahtarlar": [v["anahtar"] for v in bekleyen]}
+    else:
+        for v in bekleyen:
+            v["gonderildi"] = True
+    durum["son_kontrol_zamani"] = simdi.isoformat(timespec="seconds")
+    durum.pop("son_gonderim_tarihi", None)
+    durum.pop("son_kontrol", None)
+    kaydet(durum)
+    gunluk(f"kontrol tamam: sayfada {len(ilanlar)} ilan, {len(yeniler)} yeni, "
+           f"{len(bekleyen)} işveren ilanı bildirildi")
+
+    bekleyen_whatsapp(durum, ayarlar, simdi)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

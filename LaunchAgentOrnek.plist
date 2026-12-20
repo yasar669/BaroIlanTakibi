@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>LANG</key>
+		<string>tr_TR.UTF-8</string>
+		<key>PYTHONIOENCODING</key>
+		<string>utf-8</string>
+	</dict>
+	<key>Label</key>
+	<string>local.baroilantakibi</string>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/python3</string>
+		<string>-I</string>
+		<string>KULLANICI_KLASORU/Library/Application Support/BaroIlanTakibi/BaroIlanTakibi.py</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>KULLANICI_KLASORU/Library/Application Support/BaroIlanTakibi/Gunluk.log</string>
+	<key>StandardOutPath</key>
+	<string>KULLANICI_KLASORU/Library/Application Support/BaroIlanTakibi/Gunluk.log</string>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>5</integer>
+		<key>Minute</key>
+		<integer>0</integer>
+	</dict>
+	<key>StartInterval</key>
+	<integer>900</integer>
+</dict>
+</plist>

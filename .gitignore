@@ -1,0 +1,10 @@
+# Yalnızca aşağıda açıkça izin verilen dosyalar repoya girer. Bu klasörde çalışırken
+# oluşan her şey (WhatsApp oturumu, ayarlar, ilan verileri, günlük, yedekler) dışarıda
+# kalır; klasöre ileride eklenen bir dosya da kendiliğinden repoya girmez.
+*
+!.gitignore
+!README.md
+!LICENSE
+!BaroIlanTakibi.py
+!AyarlarOrnek.json
+!LaunchAgentOrnek.plist
