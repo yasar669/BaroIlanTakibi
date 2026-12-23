@@ -2,8 +2,9 @@
 
 Konya Barosu'nun herkese açık ilan tahtasını günde bir kez okuyan ve yalnızca işveren
 ilanlarını (bir avukatın ya da hukuk bürosunun eleman aradığı ilanları) bildiren bir betik.
-macOS'ta ve Linux'ta çalışır. Bildirim üç yere gider: kısa bir masaüstü bildirimi, isteğe
-bağlı bir kayıt dosyası ve kendi numaranıza gönderilen bir WhatsApp mesajı.
+İlanları bilgisayarda yerel olarak çalışan bir yapay zeka modeli değerlendirir. Bildirim üç
+yere gider: kısa bir masaüstü bildirimi, isteğe bağlı bir kayıt dosyası ve kendi numaranıza
+gönderilen bir WhatsApp mesajı.
 
 Bu proje Konya Barosu ile bağlantılı değildir ve baronun resmî bir aracı değildir.
 
@@ -11,8 +12,11 @@ Bu proje Konya Barosu ile bağlantılı değildir ve baronun resmî bir aracı d
 
 - Her sabah 05.00'ten sonra ilan tahtasının ilk sayfasını başsız (headless) Google Chrome
   ile açar. Betik ilan tahtasına yalnızca bakar: ilan vermez, ilan silmez, form göndermez.
-- İlanları türlerine ayırır: işveren ilanı, iş arayan (aday) ilanı ve gider ortağı ilanı.
-  Hangisi olduğu ayırt edilemeyen ilanlar "belirsiz" sayılır ve yalnızca sayısı bildirilir.
+- Her yeni ilanı yerel bir dil modeline (varsayılan: Qwen3.6-27B) değerlendirtir. Model
+  ilanın türünü (işveren ilanı, iş arayan ilanı ya da gider ortağı ilanı) belirler; işveren
+  ilanlarında `Ayarlar.json`'daki profilinize göre uygunluğu (uygun, belki, uygun değil), tek
+  cümlelik gerekçeyi, kısa bir özeti ve ilandaki şartları yazar. Mesajda ilanlar uygunluğa göre
+  sıralanır. Model internete çıkmaz; ilanlar hiçbir dış servise gönderilmez.
 - Yalnızca yeni işveren ilanlarını bildirir. İş arayanların ve gider ortağı ilanlarının
   ayrıntıları hiçbir yerde gösterilmez ve saklanmaz.
 - `hazir_mesaj` ayarı verilmişse her işveren ilanının altına ilanı verene gönderilecek hazır
@@ -21,8 +25,8 @@ Bu proje Konya Barosu ile bağlantılı değildir ve baronun resmî bir aracı d
   basarsınız. Cep telefonu yoksa e-posta adresi ve aynı metin yazılır. Aynı cep telefonuna ya
   da e-postaya ikinci kez hazır mesaj verilmez. Betik ilanı verenlere kendisi hiçbir zaman
   mesaj göndermez.
-- Ağ yoksa (örneğin bilgisayar uykudan yeni uyanmışsa) ya da site yanıt vermezse
-  kendiliğinden yeniden dener; başarısız bir gün ertesi sabaha kalmaz.
+- Ağ yoksa (örneğin bilgisayar uykudan yeni uyanmışsa), site yanıt vermezse ya da model bir
+  ilanı değerlendiremezse kendiliğinden yeniden dener; başarısız bir gün ertesi sabaha kalmaz.
 - İlk sayfa yaklaşık dört günlük ilanı tuttuğu için bilgisayar birkaç gün kapalı kalsa da
   ilan kaçmaz. Son kontrolden beri 15'ten fazla ilan gelmiş olabilirse ikinci sayfaya elle
   bakılması için uyarır.
@@ -60,6 +64,15 @@ Bu proje Konya Barosu ile bağlantılı değildir ve baronun resmî bir aracı d
 - Linux'ta masaüstü bildirimi için `notify-send` (isteğe bağlı; Debian ve Ubuntu'da
   `libnotify-bin` paketi). Yoksa bildirim atlanır, diğer her şey çalışır.
 - WhatsApp mesajı isteniyorsa telefonda WhatsApp
+- Yapay zeka analizi için:
+  - Apple Silicon işlemcili bir Mac (M1 ya da sonrası). Varsayılan model Qwen3.6-27B'nin
+    4 bitlik MLX sürümüdür: diskte 16 GB yer kaplar, çalışırken yaklaşık 17 GB bellek kullanır.
+    Bu yüzden en az 24 GB bellek gerekir. Daha az belleğiniz varsa `yapay_zeka.model`
+    ayarında daha küçük bir MLX modeli kullanabilirsiniz.
+  - Python 3.10 ya da üstü (yalnızca modelin ayrı ortamı için; betiğin kendisi
+    `/usr/bin/python3` ile çalışmaya devam eder).
+  - Model yalnızca Mac'te denenmiştir. Linux'ta MLX kurulamazsa betik ilanları
+    değerlendiremez ve yalnızca değerlendirilemeyen ilanların sayısını bildirir.
 
 ## Kurulum: macOS
 
@@ -80,20 +93,29 @@ Betik, launchd şablonunun varsaydığı klasöre kurulur. Başka bir klasöre k
    nano Ayarlar.json
    ```
 
-3. WhatsApp mesajı istiyorsanız WhatsApp Web'i bir kez bağlayın (ayrıntılar
+3. Yapay zeka modelini kurun (ayrıntılar "Yapay zeka modeli" bölümünde). Model yaklaşık
+   16 GB indirir:
+
+   ```sh
+   python3.12 -m venv ModelOrtami
+   ModelOrtami/bin/pip install mlx-lm
+   ModelOrtami/bin/hf download mlx-community/Qwen3.6-27B-4bit --revision c000ac2c2057d94be3fa931000c31723aac53282
+   ```
+
+4. WhatsApp mesajı istiyorsanız WhatsApp Web'i bir kez bağlayın (ayrıntılar
    "WhatsApp Web'i bağlama" bölümünde):
 
    ```sh
    python3 BaroIlanTakibi.py --whatsapp-bagla
    ```
 
-4. İsterseniz kendinize bir deneme mesajı gönderin:
+5. İsterseniz kendinize bir deneme mesajı gönderin:
 
    ```sh
    python3 BaroIlanTakibi.py --whatsapp-dene
    ```
 
-5. Zamanlamayı kurun:
+6. Zamanlamayı kurun:
 
    ```sh
    sed "s|KULLANICI_KLASORU|$HOME|g" LaunchAgentOrnek.plist > "$HOME/Library/LaunchAgents/local.baroilantakibi.plist"
@@ -163,6 +185,26 @@ Linux desteği yenidir ve şimdiye kadar macOS üzerinde Linux kipi taklit edile
 denenmiştir. Gerçek bir dağıtımda karşılaştığınız sorunları GitHub Issues üzerinden
 bildirebilirsiniz.
 
+## Yapay zeka modeli
+
+İlanları, betiğin klasöründeki `ModelOrtami` adlı ayrı bir Python ortamında çalışan bir dil
+modeli değerlendirir. Betik modeli her kontrolde alt süreç olarak başlatır, yeni ilanları
+değerlendirtir ve bitince kapatır; model bellekte sürekli durmaz.
+
+- Model internete çıkmaz. Ağırlıklar Hugging Face önbelleğinden (`~/.cache/huggingface`)
+  çevrimdışı kipte ve `yapay_zeka.surum` ayarındaki sabit sürümle yüklenir. Kurulumdaki
+  `hf download` komutu modeli bir kez indirir.
+- Varsayılan model Qwen3.6-27B'dir (Alibaba Qwen ekibi, apache-2.0 lisansı). 23 Aralık
+  2026'da 14 gerçek işveren ilanı, 15 güncel ilan ve yanıltıcı ifadeli 10 uydurma ilan
+  üzerinde denendi: türlerin hepsini doğru buldu ve kelime kurallarının "uygun" sandığı üç
+  stajyer avukat ve avukat ilanını doğru olarak "uygun değil" saydı. Bir ilanı yaklaşık bir
+  dakikada değerlendirir.
+- Model bir ilanı değerlendiremezse (çökerse, takılırsa ya da geçersiz yanıt verirse) o ilan
+  görülmemiş sayılır ve kontrol 45 dakika sonra yeniden denenir. 08.00'de hâlâ
+  değerlendirilemeyen ilan kalırsa mesaj onlarsız gider, sayıları mesajda yazılır ve ertesi
+  gün yeniden denenir.
+- Modelin kararı bir öneridir; yanılabilir. İlanın tamamı ilan tahtasında durur.
+
 ## WhatsApp Web'i bağlama
 
 `python3 BaroIlanTakibi.py --whatsapp-bagla` WhatsApp Web'i bir kez bağlar. Telefonda
@@ -181,13 +223,14 @@ kendiliğinden biter.
 
 ## Ayarlar
 
-`Ayarlar.json` üç anahtar içerir. Üçü de isteğe bağlıdır.
+`Ayarlar.json` dört anahtar içerir. `yapay_zeka` dışındakiler isteğe bağlıdır.
 
 | Anahtar | Açıklama |
 | --- | --- |
 | `whatsapp_numara` | Mesajın gönderileceği numara: ülke koduyla, `+` işareti ve boşluk olmadan (örneğin `905XXXXXXXXX`). Boş bırakılırsa WhatsApp mesajı gönderilmez. Betik yalnızca bu numaraya mesaj gönderir. |
 | `kayit_dosyasi` | Yeni işveren ilanlarının ekleneceği Markdown dosyasının tam yolu. Dosya yoksa oluşturulur. Boş bırakılırsa kayıt tutulmaz. |
 | `hazir_mesaj` | İlanı verene gönderilecek hazır mesajın metni; `{ilan_basligi}` ilanın başlığıyla değiştirilir. Boş bırakılırsa hazır mesaj eklenmez. Metin kişisel bilgi içerebileceği için betikte değil bu dosyada durur. |
+| `yapay_zeka` | İlanları değerlendiren model. `model`: Hugging Face'teki MLX modelinin adı. `surum`: modelin sabitlenen sürümü (commit kimliği). `profil`: ilanların kimin için değerlendirildiğini anlatan metin (okul, sınıf, mezuniyet durumu, yaşadığı yer, yapabileceği işler); uygunluk kararı buna göre verilir. `python`: modelin Python'u, verilmezse betiğin klasöründeki `ModelOrtami/bin/python`. |
 
 ## Komutlar
 
@@ -213,6 +256,8 @@ güncellendiğinde değişiklik bir sonraki başlatmada kendiliğinden geçerli 
 - Ağ yoksa Chrome hiç açılmaz; 15 dakika sonra yeniden bakılır.
 - Sayfa okunamazsa 45 dakika sonra yeniden denenir. Kontrol 08.00'den sonra da
   yapılamıyorsa durum günde bir kez masaüstü bildirimiyle bildirilir.
+- Model bir ilanı değerlendiremezse de 45 dakika sonra yeniden denenir; 08.00'den sonra
+  mesaj değerlendirilebilen ilanlarla gönderilir.
 - Gönderilmemiş bir WhatsApp mesajı varsa her başlatmada gönderilmeye çalışılır.
 
 Zamanlayıcıyla çalışırken betiğin çıktısı `Gunluk.log` dosyasına yazılır. Elle
@@ -222,8 +267,9 @@ Zamanlayıcıyla çalışırken betiğin çıktısı `Gunluk.log` dosyasına yaz
 
 | Dosya | İçerik |
 | --- | --- |
-| `Ayarlar.json` | Telefon numaranız ve kayıt dosyasının yolu |
-| `Durum.json` | Görülen ilanların listesi; işveren ilanlarında ilanı verenin adı ve iletişim bilgileri |
+| `Ayarlar.json` | Telefon numaranız, kayıt dosyasının yolu, hazır mesaj ve modelin profil metni |
+| `Durum.json` | Görülen ilanların listesi; işveren ilanlarında ilanı verenin adı, iletişim bilgileri ve modelin değerlendirmesi |
+| `ModelOrtami/` | Modelin ayrı Python ortamı (mlx-lm) |
 | `WhatsAppProfili/` | WhatsApp Web oturumu (Chrome profili) |
 | `Gunluk.log` | Çalışma günlüğü |
 | `SonMesaj.txt` | Son oluşturulan mesajın metni |
@@ -243,11 +289,12 @@ cihazı çıkarın.
 
 - `URL` ve `ilanlari_ayir()` Konya Barosu ilan tahtasının sayfa yapısına göre yazılmıştır.
   Başka bir baro için bu ikisinin ve `mesaj_olustur()` içindeki başlığın uyarlanması gerekir.
-- İlanların türü, `siniflandir()` içindeki düzenli ifadelerle (`ISVEREN`, `ADAY`, `GIDER`)
-  belirlenir.
-- `uygunluk()`, yazarın kendi aradığı pozisyonlara (kâtip, sekreter, büro personeli ya da
-  öğrenci arayan ilanlar) ve Konya'nın merkez ilçelerine göre ayarlıdır. Mesajdaki sıralama
-  ve "Sana uygun olabilir" notu buna göre oluşur; kendi durumunuza göre değiştirin.
+- Modele verilen talimat `TALIMAT` sabitindedir; Konya'nın merkez ilçelerini ve uygunluk
+  kurallarını içerir. Kendi durumunuz talimatta değil, `Ayarlar.json`'daki
+  `yapay_zeka.profil` metninde anlatılır.
+- Başka bir model kullanmak için `yapay_zeka.model` ve `yapay_zeka.surum` ayarlarını
+  değiştirin ve modeli `hf download` ile indirin. Model `mlx-lm` ile yüklenebilen bir sohbet
+  modeli olmalıdır.
 
 ## Sınırlar ve uyarılar
 
@@ -259,6 +306,8 @@ cihazı çıkarın.
 - İlan tahtasının ya da WhatsApp Web'in sayfa yapısı değişirse betiğin ilgili kısımlarının
   güncellenmesi gerekir. Betik böyle bir durumda hatayı günlüğe yazar ve masaüstü
   bildirimiyle haber verir.
+- Model çalışırken yaklaşık 17 GB bellek kullanır; aynı anda çok sayıda uygulama açıksa Mac
+  bir süre yavaşlayabilir. Kontrol sabah 05.00'te yapıldığı için bu çoğunlukla fark edilmez.
 - Yalnızca herkese açık bilgiler okunur; üye girişi gerektiren gizli alanlar okunmaz.
   Siteye günde bir kez, sayfa okunamazsa en sık 45 dakikada bir istek gönderilir.
 

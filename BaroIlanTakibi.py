@@ -5,6 +5,18 @@ Günde bir kez ilan tahtasının ilk sayfasını okur ve yalnızca işveren ilan
 (avukat ya da hukuk bürosunun eleman aradığı ilanları) bildirir. İş arayanların
 ilanları ve gider ortağı ilanları hiçbir yerde gösterilmez, bilgileri saklanmaz.
 
+Yapay zeka analizi (23 Aralık 2026'dan beri): İlanları kelime kuralları değil, bilgisayarda
+yerel olarak çalışan bir dil modeli değerlendirir (Ayarlar.json'daki "yapay_zeka"; varsayılan
+kurulum MLX ile Qwen3.6-27B). Model her yeni ilan için türü (işveren, iş arayan, gider ortağı),
+işveren ilanlarında Ayarlar.json'daki profile göre uygunluğu (uygun, belki, uygun değil), tek
+cümlelik gerekçeyi, kısa bir özeti ve ilandaki şartları verir. Model internete çıkmaz: ağırlıklar
+diskteki Hugging Face önbelleğinden, sabitlenmiş sürümüyle ve çevrimdışı kipte yüklenir. Model
+ayrı bir Python'da (ModelOrtami) alt süreç olarak çalışır; bu betiğin kendisi yine yalnızca
+Python'un kendi kütüphanesini kullanır. Model bir ilanı değerlendiremezse o ilan görülmemiş
+sayılır ve kontrol TEKRAR_DENEME_DK dakika sonra yeniden denenir; 05.00'ten HATA_BILDIRIM_SAAT
+saat sonra hâlâ değerlendirilemeyen ilan kalırsa mesaj onlarsız gider, sayıları mesajda yazılır
+ve ertesi gün yeniden denenir.
+
 Betik macOS'ta ve Linux'ta çalışır. Sistemler arasındaki fark yalnızca zamanlayıcı
 (macOS'ta launchd, Linux'ta systemd), masaüstü bildirimi ve Chrome'un yeridir.
 
@@ -105,52 +117,186 @@ KILIT = KLASOR / "Kilit"
 BAGLANTI_VERILENLER = KLASOR / "BaglantiVerilenler.json"  # hazır mesaj verilen iletişimler
 WHATSAPP_PROFILI = KLASOR / "WhatsAppProfili"  # yalnızca WhatsApp Web oturumu için ayrı profil
 BAGLA_KOMUTU = f'python3 "{Path(__file__).resolve()}" --whatsapp-bagla'
+MODEL_PYTHON = KLASOR / "ModelOrtami" / "bin" / "python"  # yapay_zeka.python verilmezse
+MODEL_YUKLEME_SN = 600   # modelin yüklenip ilk yanıtı vermesi için en fazla
+ILAN_ANALIZ_SN = 300     # bir ilanın değerlendirilmesi için en fazla (genellikle 1 dakika)
 
-# ---------------------------------------------------------------- sınıflandırma
-# Karşılaştırma, Türkçe karakterleri katlanmış küçük harfli metin üzerinde yapılır
-# ("ARANIYOR", "aranıyor" ve "araniyor" aynı sayılır).
-KATLA = str.maketrans("ıığşçöüâîû", "iigscouaiu")
+# ---------------------------------------------------------------- yapay zeka analizi
+# İlanları yerel bir dil modeli değerlendirir. Model, Ayarlar.json'daki "yapay_zeka" ayarıyla
+# seçilir; ayrı bir Python'da (varsayılan: bu klasördeki ModelOrtami) "--analiz" ile çalışan bu
+# betiğin kendisi tarafından yüklenir. Ana süreç isteği alt sürecin standart girdisine yazar ve
+# her ilanın yanıtını geldikçe okur; yanıtların denetimi ana süreçte yapılır. Böylece model
+# takılırsa ya da çökerse o ana kadar değerlendirilen ilanlar kaybolmaz.
+#
+# Talimattaki {profil}, Ayarlar.json'daki "yapay_zeka.profil" metniyle değiştirilir. Profil
+# kişisel bilgi içerdiği için betikte değil ayar dosyasında durur. Talimat 23 Aralık 2026'da
+# Gemma 4 26B ve Qwen3.6-27B ile 14 kayıtlı işveren ilanı, ilan tahtasındaki 15 güncel ilan ve
+# yanıltıcı ifadeli 10 uydurma ilan üzerinde denendi; iki model de türlerin hepsini doğru buldu.
+
+TALIMAT = """Konya Barosu'nun ilan tahtasındaki ilanları inceliyorsun. Her ilan için yalnızca bir JSON nesnesi döndür, başka hiçbir şey yazma.
+
+İlanları kimin için incelediğin:
+{profil}
+
+Konya'nın merkez ilçeleri Selçuklu, Meram ve Karatay'dır. Kulu, Ereğli, Akşehir, Beyşehir, Seydişehir, Ilgın, Cihanbeyli, Karapınar, Çumra gibi diğer ilçeler merkez dışındadır.
+
+Alanlar:
+- "tur": "Isveren" (avukat ya da hukuk bürosu eleman arıyor), "Aday" (bir kişi kendisi için iş ya da staj yeri arıyor) ya da "GiderOrtagi" (ofis paylaşımı, gider ortaklığı, kiralık oda, devren ofis).
+- "uygunluk": yalnızca Isveren ilanlarında "uygun", "belki" ya da "uygun_degil"; diğer türlerde null. Kararı ilanın istediklerini yukarıdaki kişiyle karşılaştırarak ver:
+  * Avukat ya da stajyer avukat arayan ilan hukuk fakültesi mezuniyeti ister. Kişi mezun değilse ve ilan öğrenci kabul ettiğini açıkça söylemiyorsa "uygun_degil".
+  * Mezuniyet istemeyen işler (kâtip, sekreter, büro personeli, icra takip, çağrı merkezi, asistan gibi) "uygun". İlan deneyim istiyorsa, süresi yazsın yazmasın, "belki".
+  * Kişinin yaşadığı yerin dışındaki işler en fazla "belki".
+  * Cinsiyet şartı kararı etkilemez; yalnızca "sartlar" alanına yazılır.
+- "gerekce": uygunluk kararının tek cümlelik Türkçe gerekçesi. Diğer türlerde null.
+- "ozet": Isveren ilanlarında kimin ne aradığını en fazla 20 kelimeyle anlatan Türkçe özet. Diğer türlerde null.
+- "sartlar": ilandaki şartların kısa listesi (deneyim, cinsiyet, ilçe, yarı zamanlı, HMGS gibi). Şart yoksa boş liste.
+
+Yalnızca ilanda yazanı kullan: ilanda olmayan bir şartı, ilçeyi ya da çalışma biçimini ekleme ve varsayma.
+
+Örnek çıktı: {"tur": "Isveren", "uygunluk": "uygun", "gerekce": "...", "ozet": "...", "sartlar": ["..."]}"""
+
+TURLER = ("Isveren", "Aday", "GiderOrtagi")
+UYGUNLUK_SIRASI = {"uygun": 0, "belki": 1, "uygun_degil": 2}
+UYGUNLUK_ADI = {"uygun": "Sana uygun", "belki": "Belki uygun", "uygun_degil": "Sana uygun değil"}
 
 
-def katla(s):
-    return s.replace("İ", "i").replace("I", "i").lower().translate(KATLA)
+def ilan_metni(ilan):
+    return (f'İlanı veren: {ilan.get("veren", "")}\nBaşlık: {ilan.get("baslik", "")}\n'
+            f'İlan detayı: {ilan.get("detay", "") or "(detay yok)"}')
 
 
-GIDER = re.compile(r"gider ortag|kiralik|\bodam|ofis paylas|devren")
-ADAY = re.compile(
-    r"ariyorum|aramaktayim|arayisindayim|arayisim\b|mezunuyum|mezun oldum|istiyorum|"
-    r"bulunmaktayim|calisabilecegim|staj yeri|yasindayim|ogrencisiyim|calisiyorum\b"
-)
-ISVEREN = re.compile(
-    r"ariyoruz|araniyor|aranmaktadir|aramaktayiz|arayisimiz|bunyemiz|buromuz|"
-    r"ofisimiz|alinacaktir|ihtiyacimiz|basvurularinizi|ozgecmislerinizi"
-)
-PERSONEL = re.compile(
-    r"katip|sekreter|buro personel|eleman|asistan|cagri merkez|call center|"
-    r"tahsilat|icra takip|ofis gorevli|temizlik|part ?time|yari zamanli|deneyim aranmaz"
-)
-OGRENCI = re.compile(r"ogrenci|fakulte|yetistirilmek")
-MERKEZ_DISI = re.compile(
-    r"\b(kulu|eregli|aksehir|beysehir|seydisehir|ilgin|cihanbeyli|karapinar|cumra|"
-    r"sarayonu|kadinhani|bozkir|hadim|yunak|altinekin|huyuk|doganhisar)\b"
-)
+def json_nesnesi_bul(ham):
+    # Yanıttaki "tur" anahtarı taşıyan son JSON nesnesi alınır; çevresindeki kod bloğu
+    # işaretleri ya da fazladan yazılar yok sayılır.
+    cozucu, bulunan = json.JSONDecoder(), None
+    for i, ch in enumerate(ham or ""):
+        if ch == "{":
+            try:
+                nesne, _ = cozucu.raw_decode(ham[i:])
+            except ValueError:
+                continue
+            if isinstance(nesne, dict) and "tur" in nesne:
+                bulunan = nesne
+    return bulunan
 
 
-def siniflandir(ilan):
-    metin = katla(f'{ilan["baslik"]} {ilan["detay"]}')
-    if GIDER.search(metin):
-        return "GiderOrtagi"
-    a, i = len(ADAY.findall(metin)), len(ISVEREN.findall(metin))
-    return "Isveren" if i > a else "Aday" if a > i else "Belirsiz"
+def analiz_dogrula(s):
+    """Modelin yanıtını denetler; geçersizse None döner. İşveren dışındaki ilanlarda yalnızca
+    tür tutulur: iş arayanların ve gider ortaklarının ilanlarından hiçbir bilgi saklanmaz."""
+    if not isinstance(s, dict) or s.get("tur") not in TURLER:
+        return None
+    if s["tur"] != "Isveren":
+        return {"tur": s["tur"]}
+    if s.get("uygunluk") not in UYGUNLUK_SIRASI:
+        return None
+    yazi = lambda v: re.sub(r"\s+", " ", v).strip() if isinstance(v, str) else ""
+    sartlar = s.get("sartlar") if isinstance(s.get("sartlar"), list) else []
+    return {"tur": "Isveren", "uygunluk": s["uygunluk"], "gerekce": yazi(s.get("gerekce")),
+            "ozet": yazi(s.get("ozet")), "sartlar": [yazi(x) for x in sartlar if yazi(x)][:8]}
 
 
-def uygunluk(ilan):
-    metin = katla(f'{ilan["baslik"]} {ilan["detay"]}')
-    if MERKEZ_DISI.search(metin):
-        return 2, "Merkez ilçeler dışında"
-    if PERSONEL.search(metin) or OGRENCI.search(metin):
-        return 0, "Sana uygun olabilir (kâtip, sekreter, büro personeli ya da öğrenci arıyor)"
-    return 1, "Avukat veya stajyer avukat arıyor"
+def analiz_calistir():
+    """--analiz: modelin Python'unda çalışır. İsteği (model, sürüm, talimat, ilanlar) standart
+    girdiden okur ve her ilan için modelin ham yanıtını bir JSON satırı olarak standart çıktıya
+    yazar. Model kütüphanesinin yazdıkları (yükleme çubuğu gibi) standart hataya gider."""
+    cikti, sys.stdout = sys.stdout, sys.stderr
+    istek = json.load(sys.stdin)
+    from mlx_lm import generate, load
+    from mlx_lm.sample_utils import make_sampler
+
+    model, tokenizer = load(istek["model"], revision=istek.get("surum") or None)
+    sampler = make_sampler(temp=0.0)  # aynı ilana her seferinde aynı yanıt
+    cikti.write(json.dumps({"yuklendi": True}) + "\n")
+    cikti.flush()
+    for ilan in istek["ilanlar"]:
+        mesajlar = [{"role": "system", "content": istek["talimat"]},
+                    {"role": "user", "content": ilan_metni(ilan)}]
+        # Düşünme kapalıdır: model doğrudan JSON yanıtını yazar.
+        prompt = tokenizer.apply_chat_template(mesajlar, add_generation_prompt=True,
+                                               enable_thinking=False)
+        ham = generate(model, tokenizer, prompt=prompt, max_tokens=500, sampler=sampler)
+        cikti.write(json.dumps({"anahtar": ilan["anahtar"], "ham": ham}, ensure_ascii=False)
+                    + "\n")
+        cikti.flush()
+    return 0
+
+
+def ilanlari_analiz_et(ilanlar, ayarlar):
+    """İlanları yapay zekaya değerlendirtir ve (sonuçlar, hata) döndürür. Sonuçlar ilan anahtarından
+    analize giden bir sözlüktür; değerlendirilemeyen ilan sözlükte yer almaz ve hata nedenini
+    anlatır. Bütün ilanlar değerlendirildiyse hata None olur."""
+    if not ilanlar:
+        return {}, None
+    yz = ayarlar.get("yapay_zeka") or {}
+    profil, model = (yz.get("profil") or "").strip(), (yz.get("model") or "").strip()
+    python = yz.get("python") or str(MODEL_PYTHON)
+    if not (profil and model):
+        return {}, "Ayarlar.json'daki yapay_zeka ayarı eksik (model ve profil gerekir)"
+    if not os.access(python, os.X_OK):
+        return {}, f"modelin Python'u bulunamadı ({python})"
+    istek = {"model": model, "surum": yz.get("surum"), "talimat": TALIMAT.replace("{profil}", profil),
+             "ilanlar": [{k: x.get(k, "") for k in ("anahtar", "veren", "baslik", "detay")}
+                         for x in ilanlar]}
+    # Model internete çıkmaz: ağırlıklar yalnızca diskteki önbellekten okunur.
+    ortam = dict(os.environ, HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1",
+                 TOKENIZERS_PARALLELISM="false")
+    sonuclar, hata = {}, None
+    with tempfile.TemporaryFile() as girdi, tempfile.TemporaryFile() as hatalar:
+        girdi.write(json.dumps(istek, ensure_ascii=False).encode())
+        girdi.seek(0)
+        try:
+            p = subprocess.Popen([python, "-I", "-B", str(Path(__file__).resolve()), "--analiz"],
+                                 stdin=girdi, stdout=subprocess.PIPE, stderr=hatalar, env=ortam,
+                                 start_new_session=True)
+        except OSError as e:
+            return {}, f"model başlatılamadı ({e})"
+        tampon, bitis = b"", time.time() + MODEL_YUKLEME_SN
+        try:
+            while True:
+                kalan = bitis - time.time()
+                if kalan <= 0:
+                    hata = "model zamanında yanıt vermedi"
+                    break
+                if not select.select([p.stdout], [], [], kalan)[0]:
+                    continue
+                parca = os.read(p.stdout.fileno(), 1 << 16)
+                if not parca:
+                    break  # alt süreç bitti ya da çöktü
+                tampon += parca
+                while b"\n" in tampon:
+                    satir, _, tampon = tampon.partition(b"\n")
+                    try:
+                        v = json.loads(satir)
+                    except ValueError:
+                        continue
+                    if not isinstance(v, dict):
+                        continue
+                    bitis = time.time() + ILAN_ANALIZ_SN
+                    s = analiz_dogrula(json_nesnesi_bul(v.get("ham"))) if "anahtar" in v else None
+                    if s:
+                        sonuclar[v["anahtar"]] = s
+            if hata is None:
+                try:
+                    p.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    pass
+                if p.returncode:
+                    hatalar.seek(0)
+                    son = [x for x in hatalar.read().decode("utf-8", "replace").splitlines()
+                           if x.strip()]
+                    hata = f"model hata verdi ({son[-1].strip()[:300] if son else p.returncode})"
+        finally:
+            # Model işini bitirmiş olsa da süreç grubunda kalan varsa kapatılır.
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except (PermissionError, ProcessLookupError):
+                pass
+            p.wait()
+            p.stdout.close()
+    eksik = sum(1 for x in ilanlar if x["anahtar"] not in sonuclar)
+    if eksik and hata is None:
+        hata = f"{eksik} ilanın yanıtı okunamadı"
+    return sonuclar, hata
 
 # ---------------------------------------------------------------- sayfayı okuma
 
@@ -259,7 +405,6 @@ def ilanlari_ayir(dom):
         }
         ilan["anahtar"] = hashlib.sha1(
             f'{ilan["tarih"]}|{ilan["veren"]}|{ilan["baslik"]}'.encode()).hexdigest()[:16]
-        ilan["tur"] = siniflandir(ilan)
         ilanlar.append(ilan)
     return ilanlar
 
@@ -345,19 +490,32 @@ def hazir_mesaj_satirlari(ilan, sablon, kayit, simdi):
 # ---------------------------------------------------------------- mesaj
 
 
-def mesaj_olustur(liste, belirsiz, kacirma, simdi, hazir=None):
+def uygunluk_sirasi(ilan):
+    return UYGUNLUK_SIRASI.get((ilan.get("analiz") or {}).get("uygunluk"), len(UYGUNLUK_SIRASI))
+
+
+def mesaj_olustur(liste, eksik, kacirma, simdi, hazir=None):
     # hazir verilirse (hazır metin, bağlantı kaydı) her ilanın altına hazır mesaj eklenir.
+    # eksik: yapay zekanın değerlendiremediği yeni ilan sayısı.
     satirlar = [f"*Konya Barosu ilan tahtası, {simdi:%d.%m.%Y}*"]
     if not liste:
         satirlar.append("Bugün yeni işveren ilanı yok.")
     else:
-        liste = sorted(liste, key=lambda x: uygunluk(x)[0])
+        liste = sorted(liste, key=uygunluk_sirasi)
         satirlar.append(f"Yeni işveren ilanı: {len(liste)}")
         for n, x in enumerate(liste[:EN_FAZLA_ILAN], 1):
             satirlar.append("")
             satirlar.append(f'{n}) *{x["veren"]}*: {x["baslik"]} ({x["tarih"]})')
-            satirlar.append(f"Durum: {uygunluk(x)[1]}")
-            if x["detay"]:
+            a = x.get("analiz")
+            if a:
+                satirlar.append(" ".join(v for v in (f'Durum: {UYGUNLUK_ADI[a["uygunluk"]]}.',
+                                                     a.get("gerekce")) if v))
+                if a.get("ozet"):
+                    satirlar.append(f'Özet: {a["ozet"]}')
+                if a.get("sartlar"):
+                    satirlar.append("Şartlar: " + ", ".join(a["sartlar"]))
+            elif x.get("detay"):
+                # Yapay zeka analizinden önce kaydedilmiş ilan: ilan metni kısaltılarak yazılır.
                 d = x["detay"]
                 satirlar.append(d if len(d) <= 220 else d[:217].rstrip() + "...")
             iletisim = " / ".join(v for v in (x["telefon"], x["eposta"]) if v)
@@ -376,9 +534,9 @@ def mesaj_olustur(liste, belirsiz, kacirma, simdi, hazir=None):
                 satirlar += hazir_mesaj_satirlari(x, *hazir, simdi)
         elif kalan:
             satirlar.append(f"\nVe {len(kalan)} ilan daha; ilan tahtasına bakılmalı.")
-    if belirsiz:
-        satirlar.append(f"\nNot: {belirsiz} ilanın işveren ilanı mı iş arama ilanı mı olduğu "
-                        "ayırt edilemedi, bu yüzden gönderilmedi.")
+    if eksik:
+        satirlar.append(f"\nNot: {eksik} yeni ilan yapay zekayla değerlendirilemedi; yarın "
+                        "yeniden denenecek. O zamana kadar ilan tahtasına elle bakılabilir.")
     if kacirma:
         satirlar.append("\nUyarı: Son kontrolden beri 15'ten fazla ilan gelmiş olabilir; "
                         "ilan tahtasının 2. sayfasına elle bakılmalı.")
@@ -1103,7 +1261,12 @@ def main():
     p.add_argument("--terminal", action="store_true",
                    help="--whatsapp-bagla ile: pencere açmadan QR kodunu terminale çiz "
                         "(ekransız Linux'ta kendiliğinden seçilir)")
+    # İç kullanım: ilanları modele değerlendirtir; betiğin kendisi tarafından modelin
+    # Python'unda başlatılır (ilanlari_analiz_et).
+    p.add_argument("--analiz", action="store_true", help=argparse.SUPPRESS)
     a = p.parse_args()
+    if a.analiz:
+        return analiz_calistir()  # kilit alınmaz: kilidi bu süreci başlatan ana süreç tutar
     if a.terminal and not a.whatsapp_bagla:
         p.error("--terminal yalnızca --whatsapp-bagla ile kullanılır")
     if not (MAC or LINUX):
@@ -1191,28 +1354,44 @@ def main():
         bekleyen_whatsapp(durum, ayarlar, simdi)
         return 1
 
-    durum.pop("son_basarisiz_deneme", None)
     gorulen = durum["gorulen"]
     yeniler = [x for x in ilanlar if x["anahtar"] not in gorulen]
     kacirma = bool(gorulen) and len(yeniler) == len(ilanlar)
-    belirsiz = sum(1 for x in yeniler if x["tur"] == "Belirsiz")
+    analiz, analiz_hatasi = ilanlari_analiz_et(yeniler, ayarlar)
     for x in yeniler:
-        if x["tur"] == "Isveren":
-            gorulen[x["anahtar"]] = dict(x, gonderildi=False, kayda_yazildi=False)
+        s = analiz.get(x["anahtar"])
+        if not s:
+            continue  # değerlendirilemeyen ilan görülmemiş sayılır, sonra yeniden denenir
+        if s["tur"] == "Isveren":
+            gorulen[x["anahtar"]] = dict(x, tur="Isveren", analiz=s, gonderildi=False,
+                                         kayda_yazildi=False)
         else:
-            # İş arama, gider ortağı ve ayırt edilemeyen ilanlarda kişisel bilgi saklanmaz.
-            gorulen[x["anahtar"]] = {"tarih": x["tarih"], "tur": x["tur"]}
+            # İş arama ve gider ortağı ilanlarında kişisel bilgi saklanmaz.
+            gorulen[x["anahtar"]] = {"tarih": x["tarih"], "tur": s["tur"]}
+    eksik = len(yeniler) - sum(1 for x in yeniler if x["anahtar"] in analiz)
+    if eksik:
+        gunluk(f"yapay zeka {eksik} ilanı değerlendiremedi: {analiz_hatasi}")
+        # Değerlendirilen ilanlar kaydedilir; kontrol TEKRAR_DENEME_DK dakika sonra yalnızca
+        # kalanlar için yeniden denenir. Kontrol saatinden HATA_BILDIRIM_SAAT saat sonra hâlâ
+        # kalan varsa mesaj onlarsız gönderilir ve kalanlar ertesi gün yeniden denenir.
+        esik = simdi.replace(hour=KONTROL_SAATI, minute=0, second=0, microsecond=0)
+        if not (a.simdi or simdi - esik >= timedelta(hours=HATA_BILDIRIM_SAAT)):
+            durum["son_basarisiz_deneme"] = simdi.isoformat(timespec="seconds")
+            kaydet(durum)
+            bekleyen_whatsapp(durum, ayarlar, simdi)
+            return 1
+    durum.pop("son_basarisiz_deneme", None)
 
     isveren = [v for v in gorulen.values() if v["tur"] == "Isveren"]
     bekleyen = [v for v in isveren if not v.get("gonderildi")]
     sablon = (ayarlar.get("hazir_mesaj") or "").strip()
     hazir = (sablon, baglanti_kaydi_oku()) if sablon else None
-    mesaj = mesaj_olustur(bekleyen, belirsiz, kacirma, simdi, hazir)
+    mesaj = mesaj_olustur(bekleyen, eksik, kacirma, simdi, hazir)
     SON_MESAJ.write_text(mesaj, encoding="utf-8")
 
     kayda_girecek = [v for v in isveren if not v.get("kayda_yazildi")]
     if kayda_girecek:
-        kayda_ekle(ayarlar, mesaj_olustur(kayda_girecek, belirsiz, kacirma, simdi, hazir))
+        kayda_ekle(ayarlar, mesaj_olustur(kayda_girecek, eksik, kacirma, simdi, hazir))
         for v in kayda_girecek:
             v["kayda_yazildi"] = True
     if hazir:
@@ -1220,12 +1399,14 @@ def main():
         # mesajlar da kayıtta bulunur.
         json_yaz(BAGLANTI_VERILENLER, hazir[1])
 
-    uygun = sum(1 for x in bekleyen if uygunluk(x)[0] == 0)
+    uygun = sum(1 for x in bekleyen if uygunluk_sirasi(x) <= UYGUNLUK_SIRASI["belki"])
     if bekleyen:
         kisa = f"{len(bekleyen)} yeni işveren ilanı"
         kisa += f", {uygun} tanesi sana uygun olabilir." if uygun else "."
     else:
         kisa = "Bugün yeni işveren ilanı yok."
+    if eksik:
+        kisa += f" {eksik} ilan yapay zekayla değerlendirilemedi."
     if kacirma:
         kisa += " Sayfa 2'ye de bakılmalı."
     if whatsapp_acik:
