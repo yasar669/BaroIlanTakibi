@@ -6,6 +6,7 @@
   "yapay_zeka": {
     "model": "mlx-community/Qwen3.6-27B-4bit",
     "surum": "c000ac2c2057d94be3fa931000c31723aac53282",
-    "profil": "Hukuk fakültesi öğrencisi, henüz mezun değil; bu yüzden avukat olarak çalışamaz ve avukatlık stajına başlayamaz. Konya'nın merkez ilçelerinde yaşıyor. Hukuk bürosunda kâtip, sekreter, büro personeli, icra takip elemanı ya da asistan olarak çalışabilir."
+    "profil": "Hukuk fakültesi öğrencisi, henüz mezun değil; bu yüzden avukat olarak çalışamaz ve avukatlık stajına başlayamaz. Konya'nın merkez ilçelerinde yaşıyor. Hukuk bürosunda kâtip, sekreter, büro personeli, icra takip elemanı ya da asistan olarak çalışabilir.",
+    "kisisel_mesaj": true
   }
 }

@@ -11,4 +11,5 @@ Environment=LANG=C.UTF-8
 StandardOutput=append:KURULUM_KLASORU/Gunluk.log
 StandardError=append:KURULUM_KLASORU/Gunluk.log
 Nice=10
-TimeoutStartSec=30min
+# Yapay zeka çok sayıda yeni ilanı değerlendirirken ilk çalışma uzun sürebilir.
+TimeoutStartSec=3h

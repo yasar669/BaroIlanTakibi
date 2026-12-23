@@ -23,7 +23,8 @@ Bu proje Konya Barosu ile bağlantılı değildir ve baronun resmî bir aracı d
   bir mesaj ekler. İlanda cep telefonu varsa bu bir `wa.me` bağlantısıdır: telefonda dokununca
   ilanı verenin sohbeti mesaj yazı kutusunda hazır olarak açılır, gönder düğmesine siz
   basarsınız. Cep telefonu yoksa e-posta adresi ve aynı metin yazılır. Aynı cep telefonuna ya
-  da e-postaya ikinci kez hazır mesaj verilmez.
+  da e-postaya ikinci kez hazır mesaj verilmez. Model hazır mesajınızı her ilana göre uyarlar;
+  ayrıntılar "Kişiye özel başvuru mesajı" bölümünde.
 - İsterseniz (`otomatik_basvuru` ayarı; varsayılan olarak kapalı) hazır mesajı cep telefonu
   olan işveren ilanlarında ilanı verene kendisi gönderir. Ayrıntılar "Otomatik başvuru"
   bölümünde.
@@ -57,111 +58,109 @@ Bu proje Konya Barosu ile bağlantılı değildir ve baronun resmî bir aracı d
 
 ## Gereksinimler
 
-- macOS ya da Linux. Windows desteklenmez.
+- **macOS:** Apple Silicon işlemcili bir Mac (M1 ya da daha yeni), en az 24 GB bellek ve
+  macOS 15 ya da daha yenisi. Varsayılan model Qwen3.6-27B'nin 4 bitlik MLX sürümüdür:
+  diskte 16 GB yer kaplar, çalışırken yaklaşık 17 GB bellek kullanır.
+- **Linux:** glibc 2.39 ya da daha yeni bir dağıtım (Ubuntu 24.04, Debian 13, Fedora 40 ya da
+  daha yenisi) ve en az 20 GB belleği olan bir NVIDIA ekran kartı. Model ekran kartı
+  olmadan işlemcide de çalışabilir ama kullanılamayacak kadar yavaştır: 23 Aralık 2026'daki
+  ölçümde bir Apple M2 işlemcide 7 dakikada tek bir kelime yazamadı. Kurulum böyle bir
+  bilgisayarda hiçbir şey indirmeden durur.
 - Google Chrome ya da Chromium. macOS'ta `/Applications` klasöründe, Linux'ta
   `google-chrome`, `google-chrome-stable`, `chromium` ya da `chromium-browser` komutuyla
   bulunur. Başka bir yerdeyse `CHROME_YOLU` ortam değişkeniyle tam yolu verilebilir.
-- Python 3.9 ya da üstü (`/usr/bin/python3`). Ek paket gerekmez; yalnızca Python'un kendi
-  kütüphanesi kullanılır.
+- Python 3.9 ya da üstü (`python3`). Betiğin kendisi yalnızca Python'un kendi kütüphanesini
+  kullanır. Modelin ihtiyaç duyduğu Python'u ve paketleri kurulum ayrı bir ortama kendisi
+  kurar.
+- Diskte en az 20 GB boş yer.
 - Linux'ta masaüstü bildirimi için `notify-send` (isteğe bağlı; Debian ve Ubuntu'da
   `libnotify-bin` paketi). Yoksa bildirim atlanır, diğer her şey çalışır.
-- WhatsApp mesajı isteniyorsa telefonda WhatsApp
-- Yapay zeka analizi için:
-  - Apple Silicon işlemcili bir Mac (M1 ya da sonrası). Varsayılan model Qwen3.6-27B'nin
-    4 bitlik MLX sürümüdür: diskte 16 GB yer kaplar, çalışırken yaklaşık 17 GB bellek kullanır.
-    Bu yüzden en az 24 GB bellek gerekir. Daha az belleğiniz varsa `yapay_zeka.model`
-    ayarında daha küçük bir MLX modeli kullanabilirsiniz.
-  - Python 3.10 ya da üstü (yalnızca modelin ayrı ortamı için; betiğin kendisi
-    `/usr/bin/python3` ile çalışmaya devam eder).
-  - Model yalnızca Mac'te denenmiştir. Linux'ta MLX kurulamazsa betik ilanları
-    değerlendiremez ve yalnızca değerlendirilemeyen ilanların sayısını bildirir.
+- WhatsApp mesajı isteniyorsa telefonda WhatsApp.
 
-## Kurulum: macOS
+Windows desteklenmez.
 
-Betik, launchd şablonunun varsaydığı klasöre kurulur. Başka bir klasöre kurarsanız
-`LaunchAgentOrnek.plist` içindeki yolları da ona göre değiştirin.
+## Kurulum
 
-1. Repoyu klonlayın:
+Kurulum tek komuttur. macOS'ta:
 
-   ```sh
-   git clone https://github.com/yasar669/BaroIlanTakibi.git "$HOME/Library/Application Support/BaroIlanTakibi"
-   cd "$HOME/Library/Application Support/BaroIlanTakibi"
-   ```
+```sh
+git clone https://github.com/yasar669/BaroIlanTakibi.git "$HOME/Library/Application Support/BaroIlanTakibi"
+cd "$HOME/Library/Application Support/BaroIlanTakibi"
+python3 BaroIlanTakibi.py --kur
+```
 
-2. Ayar dosyasını oluşturun ve kendi bilgilerinizi yazın (ayrıntılar aşağıda):
+Linux'ta (normal kullanıcınızla; Chrome root altında açılmaz):
+
+```sh
+git clone https://github.com/yasar669/BaroIlanTakibi.git "$HOME/BaroIlanTakibi"
+cd "$HOME/BaroIlanTakibi"
+python3 BaroIlanTakibi.py --kur
+```
+
+`--kur` sırasıyla şunları yapar:
+
+1. Sistemi denetler: işlemci, bellek, işletim sistemi sürümü, Chrome ve Linux'ta ekran
+   kartı. Model bu bilgisayarda çalışamayacaksa hiçbir şey indirmeden durur. macOS'ta betik
+   Masaüstü, Belgeler, İndirilenler ya da iCloud Drive klasöründeyse de durur, çünkü macOS
+   arka planda çalışan programların bu klasörlere erişmesini engeller.
+2. `Ayarlar.json` yoksa üç soru sorar (WhatsApp numaranız, kendinizi anlatan birkaç cümle,
+   hazır mesajınız) ve dosyayı oluşturur. Dosya varsa dokunmaz; yalnızca eksik yapay zeka
+   ayarlarını tamamlar.
+3. Model ortamını (`ModelOrtami`) kurar: uv ile Python 3.12'yi ve MLX paketlerini sabit
+   sürümleriyle kurar (macOS'ta `mlx`, Linux'ta `mlx[cuda12]` ya da `mlx[cuda13]`).
+   Bilgisayarda uv yoksa resmî sürümünü GitHub'dan indirir ve yayımlanan SHA-256 özetiyle
+   doğrular (`Araclar/uv`).
+4. Modeli (yaklaşık 16 GB) sorarak indirir ve uydurma bir ilanla dener. Örnek
+   değerlendirmeyi ve modelin yazdığı örnek başvuru mesajını gösterir.
+5. WhatsApp Web'i bağlamayı ve kendinize bir deneme mesajı göndermeyi önerir.
+6. Zamanlayıcıyı kurar: macOS'ta launchd, Linux'ta systemd kullanıcı zamanlayıcısı. Betik
+   hemen bir kez çalışıp günün ilk kontrolünü yapar.
+
+Yönetici parolası istenmez; her şey betiğin klasörüne ve kullanıcı zamanlayıcısına kurulur.
+Komut yarıda kalırsa yeniden çalıştırın, yapılmış adımlar atlanır. Model yalnızca kurulumda
+internete çıkar, sonra çevrimdışı çalışır.
+
+Linux'ta, sürekli açık duran ekransız bir cihazda betiğin oturum açılmadan da çalışması için
+bir kez `sudo loginctl enable-linger "$USER"` çalıştırın. Ekransız bir cihazda WhatsApp'ın QR
+kodu terminale çizilir.
+
+Kurulum komutu 23 Aralık 2026'da bir M2 Mac'te, boş bir kullanıcı klasörüyle baştan sona
+denendi (uv'siz, model ortamsız, ayarsız; model önceden indirilmiş olduğu için yalnızca
+indirme adımı atlandı). Linux'ta betiğin kendisi macOS üzerinde Linux kipi taklit edilerek
+denendi; yapay zeka modeli ve kurulum gerçek bir Linux'ta henüz denenmedi. Karşılaştığınız sorunları GitHub Issues üzerinden bildirebilirsiniz.
+
+## Elle kurulum
+
+`--kur` yerine adımları elle yapmak isterseniz:
+
+1. Ayar dosyasını oluşturup kendi bilgilerinizi yazın (ayrıntılar "Ayarlar" bölümünde):
 
    ```sh
    cp AyarlarOrnek.json Ayarlar.json
-   nano Ayarlar.json
    ```
 
-3. Yapay zeka modelini kurun (ayrıntılar "Yapay zeka modeli" bölümünde). Model yaklaşık
-   16 GB indirir:
+2. Model ortamını kurup modeli indirin ([uv](https://docs.astral.sh/uv/) gerekir). Linux'ta
+   `mlx==0.33.0` yerine `"mlx[cuda12]==0.33.0"` yazın (sürücünüz CUDA 13'ü destekliyorsa
+   `"mlx[cuda13]==0.33.0"`):
 
    ```sh
-   python3.12 -m venv ModelOrtami
-   ModelOrtami/bin/pip install mlx-lm
+   uv venv --python 3.12 ModelOrtami
+   uv pip install --python ModelOrtami/bin/python mlx-lm==0.32.2 mlx==0.33.0 \
+       transformers==5.27.1 tokenizers==0.23.3 huggingface-hub==2.8.0
    ModelOrtami/bin/hf download mlx-community/Qwen3.6-27B-4bit --revision c000ac2c2057d94be3fa931000c31723aac53282
    ```
 
-4. WhatsApp mesajı istiyorsanız WhatsApp Web'i bir kez bağlayın (ayrıntılar
-   "WhatsApp Web'i bağlama" bölümünde):
+3. WhatsApp Web'i bağlayın: `python3 BaroIlanTakibi.py --whatsapp-bagla`
 
-   ```sh
-   python3 BaroIlanTakibi.py --whatsapp-bagla
-   ```
-
-5. İsterseniz kendinize bir deneme mesajı gönderin:
-
-   ```sh
-   python3 BaroIlanTakibi.py --whatsapp-dene
-   ```
-
-6. Zamanlamayı kurun:
+4. Zamanlamayı kurun. macOS'ta (şablon, betiğin
+   `~/Library/Application Support/BaroIlanTakibi` klasöründe olduğunu varsayar):
 
    ```sh
    sed "s|KULLANICI_KLASORU|$HOME|g" LaunchAgentOrnek.plist > "$HOME/Library/LaunchAgents/local.baroilantakibi.plist"
    launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/local.baroilantakibi.plist"
    ```
 
-   Zamanlama kurulur kurulmaz betik bir kez çalışır ve günün ilk kontrolünü yapar.
-
-## Kurulum: Linux
-
-Betiği normal kullanıcınızla çalıştırın, root olarak çalıştırmayın: Chrome root altında
-güvenlik kısıtları nedeniyle açılmaz.
-
-1. Repoyu klonlayın:
-
-   ```sh
-   git clone https://github.com/yasar669/BaroIlanTakibi.git "$HOME/.local/share/BaroIlanTakibi"
-   cd "$HOME/.local/share/BaroIlanTakibi"
-   ```
-
-2. Ayar dosyasını oluşturun ve kendi bilgilerinizi yazın:
-
-   ```sh
-   cp AyarlarOrnek.json Ayarlar.json
-   nano Ayarlar.json
-   ```
-
-3. WhatsApp mesajı istiyorsanız WhatsApp Web'i bir kez bağlayın:
-
-   ```sh
-   python3 BaroIlanTakibi.py --whatsapp-bagla
-   ```
-
-   Ekranlı bir masaüstünde QR kodu bir pencerede açılır. Ekransız bir cihazda (örneğin SSH
-   ile bağlandığınız bir Raspberry Pi'da) pencere açılmaz, QR kodu doğrudan terminale çizilir.
-
-4. İsterseniz kendinize bir deneme mesajı gönderin:
-
-   ```sh
-   python3 BaroIlanTakibi.py --whatsapp-dene
-   ```
-
-5. Zamanlamayı kurun. Komutları betiğin klasöründeyken çalıştırın; ilk satır servis
-   dosyasına o klasörün yolunu yazar:
+   Linux'ta, betiğin klasöründeyken:
 
    ```sh
    mkdir -p "$HOME/.config/systemd/user"
@@ -171,21 +170,11 @@ güvenlik kısıtları nedeniyle açılmaz.
    systemctl --user enable --now baroilantakibi.timer
    ```
 
-6. Sürekli açık duran ekransız bir cihazda betiğin oturum açılmadan da çalışması için:
-
-   ```sh
-   sudo loginctl enable-linger "$USER"
-   ```
-
-Zamanlamayı `systemctl --user list-timers baroilantakibi.timer` ile görebilirsiniz.
+Zamanlamayı Linux'ta `systemctl --user list-timers baroilantakibi.timer` ile görebilirsiniz.
 
 Ubuntu'da snap ile gelen Chromium gizli klasörlere (`~/.local` gibi) erişemez. Bu durumda
 Google Chrome'un `.deb` paketini kurun ya da betiği `~/BaroIlanTakibi` gibi gizli olmayan bir
 klasöre kurun.
-
-Linux desteği yenidir ve şimdiye kadar macOS üzerinde Linux kipi taklit edilerek
-denenmiştir. Gerçek bir dağıtımda karşılaştığınız sorunları GitHub Issues üzerinden
-bildirebilirsiniz.
 
 ## Yapay zeka modeli
 
@@ -194,8 +183,8 @@ modeli değerlendirir. Betik modeli her kontrolde alt süreç olarak başlatır,
 değerlendirtir ve bitince kapatır; model bellekte sürekli durmaz.
 
 - Model internete çıkmaz. Ağırlıklar Hugging Face önbelleğinden (`~/.cache/huggingface`)
-  çevrimdışı kipte ve `yapay_zeka.surum` ayarındaki sabit sürümle yüklenir. Kurulumdaki
-  `hf download` komutu modeli bir kez indirir.
+  çevrimdışı kipte ve `yapay_zeka.surum` ayarındaki sabit sürümle yüklenir. Kurulum modeli
+  bir kez indirir.
 - Varsayılan model Qwen3.6-27B'dir (Alibaba Qwen ekibi, apache-2.0 lisansı). 23 Aralık
   2026'da 14 gerçek işveren ilanı, 15 güncel ilan ve yanıltıcı ifadeli 10 uydurma ilan
   üzerinde denendi: türlerin hepsini doğru buldu ve kelime kurallarının "uygun" sandığı üç
@@ -206,6 +195,31 @@ değerlendirtir ve bitince kapatır; model bellekte sürekli durmaz.
   değerlendirilemeyen ilan kalırsa mesaj onlarsız gider, sayıları mesajda yazılır ve ertesi
   gün yeniden denenir.
 - Modelin kararı bir öneridir; yanılabilir. İlanın tamamı ilan tahtasında durur.
+
+## Kişiye özel başvuru mesajı
+
+Model, cep telefonu ya da e-postası olan her yeni işveren ilanı için hazır mesajınızı o ilana
+göre uyarlar: ilanın aradığı işe değinir ve profilinizde o işe uyan yanınızı öne çıkarır.
+Şartlarını karşılamadığınız bir ilanda (örneğin mezuniyet isteyen bir avukat ilanında) bunu
+dürüstçe belirtir ve büroda size uygun başka bir iş olup olmadığını sorar. Bu mesaj hem
+dokunarak açtığınız bağlantıda hem de otomatik başvuruda kullanılır. Mesajı model
+yazdığından her ilanda farklıdır; rastgelelik kapalı olduğu için aynı ilana her seferinde
+aynı mesajı yazar. Mesaj yazmak ilan başına yaklaşık bir dakika daha sürer.
+
+Modelin kendinden bilgi eklememesi için her mesaj kullanılmadan önce denetlenir. Mesaj şu
+durumlardan birinde reddedilir ve yerine hazır mesajınız olduğu gibi kullanılır:
+
+- Hazır mesajınızda, profilinizde ya da ilanda geçmeyen bir sayı içeriyorsa (uydurma bir
+  telefon numarası, yıl ya da süre gibi).
+- Hazır mesajınızdaki adlardan (adınız, okulunuz, baro gibi) biri eksikse.
+- Profilinizde ya da hazır mesajınızda geçmeyen bir iddia taşıyorsa ("deneyimliyim",
+  "çalıştım", "hakimim" gibi).
+- Bağlantı, e-posta adresi ya da emoji içeriyorsa, "Bey" ya da "Hanım" diye cinsiyet
+  varsayarak hitap ediyorsa ya da çok kısa veya çok uzunsa.
+
+Reddedilen mesajın nedeni `Gunluk.log`'a yazılır. Mesajları model yazdığı için otomatik
+başvuruyu açmadan önce birkaç gün bağlantılardaki mesajları okuyup üsluptan emin olmanızı
+öneririz. Özelliği kapatmak için `yapay_zeka.kisisel_mesaj` ayarını `false` yapın.
 
 ## Otomatik başvuru
 
@@ -220,7 +234,9 @@ ilanı verenlere hiçbir mesaj göndermez ve yalnızca dokunarak açacağınız 
   bulunan ilanlar sıraya alınır; mesajınızda "Otomatik başvuru: ... gönderilecek" yazar.
 - Her başlatmada en fazla bir mesaj gönderilir, yani iki mesaj arasında en az 15 dakika
   olur. Bir günde en fazla 5 mesaj gönderilir; kalanlar ertesi iş gününe kalır.
-- Gönderilen her başvuru kendi sohbetinize "Otomatik başvuru gönderildi" diye bildirilir.
+- Gönderilen mesaj, modelin o ilan için yazdığı başvuru mesajıdır (denetimden geçmediyse
+  hazır mesajınız). Gönderilen her başvuru kendi sohbetinize "Otomatik başvuru gönderildi"
+  diye, gönderilen mesajın kendisiyle birlikte bildirilir.
 - Numara WhatsApp'ta kayıtlı değilse ya da mesaj üç denemede gönderilemezse başvuru bırakılır
   ve kendi sohbetinize, elle göndermeniz için `wa.me` bağlantısıyla bildirilir.
 - Otomatik başvuruyu kapatırsanız sırada bekleyen başvurular gönderilmez; kendi sohbetinize
@@ -255,14 +271,15 @@ kendiliğinden biter.
 | --- | --- |
 | `whatsapp_numara` | Mesajın gönderileceği numara: ülke koduyla, `+` işareti ve boşluk olmadan (örneğin `905XXXXXXXXX`). Boş bırakılırsa WhatsApp mesajı gönderilmez. Otomatik başvuru kapalıyken betik yalnızca bu numaraya mesaj gönderir. |
 | `kayit_dosyasi` | Yeni işveren ilanlarının ekleneceği Markdown dosyasının tam yolu. Dosya yoksa oluşturulur. Boş bırakılırsa kayıt tutulmaz. |
-| `hazir_mesaj` | İlanı verene gönderilecek hazır mesajın metni; `{ilan_basligi}` ilanın başlığıyla değiştirilir. Boş bırakılırsa hazır mesaj eklenmez. Metin kişisel bilgi içerebileceği için betikte değil bu dosyada durur. |
+| `hazir_mesaj` | İlanı verene gönderilecek hazır mesajın metni; `{ilan_basligi}` ilanın başlığıyla değiştirilir. Model bu metni her ilana göre uyarlar; adınızı ve okulunuzu bu metne yazın. Boş bırakılırsa hazır mesaj eklenmez. Metin kişisel bilgi içerebileceği için betikte değil bu dosyada durur. |
 | `otomatik_basvuru` | `"kapali"` (varsayılan), `"uygunlar"` ya da `"hepsi"`. Açıksa hazır mesaj ilanı verene betik tarafından gönderilir; ayrıntılar "Otomatik başvuru" bölümünde. `hazir_mesaj` ve `whatsapp_numara` da verilmiş olmalıdır. |
-| `yapay_zeka` | İlanları değerlendiren model. `model`: Hugging Face'teki MLX modelinin adı. `surum`: modelin sabitlenen sürümü (commit kimliği). `profil`: ilanların kimin için değerlendirildiğini anlatan metin (okul, sınıf, mezuniyet durumu, yaşadığı yer, yapabileceği işler); uygunluk kararı buna göre verilir. `python`: modelin Python'u, verilmezse betiğin klasöründeki `ModelOrtami/bin/python`. |
+| `yapay_zeka` | İlanları değerlendiren model. `model`: Hugging Face'teki MLX modelinin adı. `surum`: modelin sabitlenen sürümü (commit kimliği). `profil`: ilanların kimin için değerlendirildiğini anlatan metin (okul, sınıf, mezuniyet durumu, yaşadığı yer, yapabileceği işler); uygunluk kararı buna göre verilir. `python`: modelin Python'u, verilmezse betiğin klasöründeki `ModelOrtami/bin/python`. `kisisel_mesaj`: `false` ise hazır mesaj her ilana göre uyarlanmaz, olduğu gibi kullanılır (varsayılan `true`). |
 
 ## Komutlar
 
 | Komut | Ne yapar |
 | --- | --- |
+| `python3 BaroIlanTakibi.py --kur` | Kurulumu baştan sona yapar; yapılmış adımları atlar |
 | `python3 BaroIlanTakibi.py` | Zamanlayıcının çalıştırdığı hâli: yapılacak iş varsa yapar, yoksa hemen çıkar |
 | `python3 BaroIlanTakibi.py --simdi` | Saati beklemeden ilan tahtasını hemen kontrol eder |
 | `python3 BaroIlanTakibi.py --whatsapp-bagla` | WhatsApp Web'i QR koduyla bağlar |
@@ -297,8 +314,9 @@ Zamanlayıcıyla çalışırken betiğin çıktısı `Gunluk.log` dosyasına yaz
 | Dosya | İçerik |
 | --- | --- |
 | `Ayarlar.json` | Telefon numaranız, kayıt dosyasının yolu, hazır mesaj ve modelin profil metni |
-| `Durum.json` | Görülen ilanların listesi; işveren ilanlarında ilanı verenin adı, iletişim bilgileri ve modelin değerlendirmesi |
+| `Durum.json` | Görülen ilanların listesi; işveren ilanlarında ilanı verenin adı, iletişim bilgileri, modelin değerlendirmesi ve yazdığı başvuru mesajı |
 | `ModelOrtami/` | Modelin ayrı Python ortamı (mlx-lm) |
+| `Araclar/uv` | Bilgisayarda uv yoksa kurulumun indirdiği uv |
 | `WhatsAppProfili/` | WhatsApp Web oturumu (Chrome profili) |
 | `Gunluk.log` | Çalışma günlüğü |
 | `SonMesaj.txt` | Son oluşturulan mesajın metni |
@@ -318,11 +336,11 @@ cihazı çıkarın.
 
 - `URL` ve `ilanlari_ayir()` Konya Barosu ilan tahtasının sayfa yapısına göre yazılmıştır.
   Başka bir baro için bu ikisinin ve `mesaj_olustur()` içindeki başlığın uyarlanması gerekir.
-- Modele verilen talimat `TALIMAT` sabitindedir; Konya'nın merkez ilçelerini ve uygunluk
-  kurallarını içerir. Kendi durumunuz talimatta değil, `Ayarlar.json`'daki
+- Modele verilen talimatlar `TALIMAT` (değerlendirme; Konya'nın merkez ilçelerini ve
+  uygunluk kurallarını içerir) ve `MESAJ_TALIMATI` (başvuru mesajı) sabitlerindedir. Kendi durumunuz talimatta değil, `Ayarlar.json`'daki
   `yapay_zeka.profil` metninde anlatılır.
 - Başka bir model kullanmak için `yapay_zeka.model` ve `yapay_zeka.surum` ayarlarını
-  değiştirin ve modeli `hf download` ile indirin. Model `mlx-lm` ile yüklenebilen bir sohbet
+  değiştirin ve `python3 BaroIlanTakibi.py --kur` çalıştırın; kurulum yeni modeli indirir. Model `mlx-lm` ile yüklenebilen bir sohbet
   modeli olmalıdır.
 
 ## Sınırlar ve uyarılar

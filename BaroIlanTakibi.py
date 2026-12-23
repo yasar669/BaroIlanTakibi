@@ -17,6 +17,19 @@ sayılır ve kontrol TEKRAR_DENEME_DK dakika sonra yeniden denenir; 05.00'ten HA
 saat sonra hâlâ değerlendirilemeyen ilan kalırsa mesaj onlarsız gider, sayıları mesajda yazılır
 ve ertesi gün yeniden denenir.
 
+Kişiye özel başvuru mesajı (23 Aralık 2026'dan beri): Cep telefonu ya da e-postası olan her
+işveren ilanı için model, kullanıcının hazır mesajını ve profilini temel alarak o ilana göre
+uyarlanmış bir başvuru mesajı da yazar (MESAJ_TALIMATI). Mesaj denetimden geçmezse (profilde
+olmayan bir sayı ya da iddia, hazır mesajdaki adların eksik olması, bağlantı, emoji, cinsiyet
+varsayan hitap gibi) hazır mesaj olduğu gibi kullanılır. Ayarlar.json'da
+"yapay_zeka.kisisel_mesaj": false ile kapatılabilir.
+
+Kurulum (python3 BaroIlanTakibi.py --kur): macOS'ta ve Linux'ta tek komutla yapılır. Komut
+sistemi denetler, ayar dosyasını birkaç soruyla oluşturur, uv ile ModelOrtami'yi kurar (uv
+yoksa resmî sürümünü indirip özetini doğrular), modeli indirir ve dener, WhatsApp Web'i
+bağlar ve zamanlayıcıyı (launchd ya da systemd) kurar. Yeniden çalıştırılırsa yapılmış
+adımları atlar.
+
 Betik macOS'ta ve Linux'ta çalışır. Sistemler arasındaki fark yalnızca zamanlayıcı
 (macOS'ta launchd, Linux'ta systemd), masaüstü bildirimi ve Chrome'un yeridir.
 
@@ -79,13 +92,16 @@ Elle çalıştırma:            python3 BaroIlanTakibi.py --simdi
 WhatsApp Web'i bağlama:     python3 BaroIlanTakibi.py --whatsapp-bagla
 QR kodunu terminale çizme:  python3 BaroIlanTakibi.py --whatsapp-bagla --terminal
 Kendine deneme mesajı:      python3 BaroIlanTakibi.py --whatsapp-dene
+Kurulum:                    python3 BaroIlanTakibi.py --kur
 """
 import argparse
 import fcntl
 import hashlib
 import html
+import io
 import json
 import os
+import platform
 import plistlib
 import re
 import select
@@ -93,9 +109,11 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import traceback
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -135,6 +153,24 @@ BAGLA_KOMUTU = f'python3 "{Path(__file__).resolve()}" --whatsapp-bagla'
 MODEL_PYTHON = KLASOR / "ModelOrtami" / "bin" / "python"  # yapay_zeka.python verilmezse
 MODEL_YUKLEME_SN = 600   # modelin yüklenip ilk yanıtı vermesi için en fazla
 ILAN_ANALIZ_SN = 300     # bir ilanın değerlendirilmesi için en fazla (genellikle 1 dakika)
+MESAJ_EN_UZUN = 900      # yapay zekanın yazdığı başvuru mesajı için en fazla karakter
+
+# Kurulum (--kur). Model ortamının paketleri 23 Aralık 2026'da bu sürümlerle denendi.
+VARSAYILAN_MODEL = "mlx-community/Qwen3.6-27B-4bit"
+VARSAYILAN_SURUM = "c000ac2c2057d94be3fa931000c31723aac53282"
+MODEL_BOYUTU_GB = 16
+MODEL_PYTHON_SURUMU = "3.12"
+MLX_SURUMU = "0.33.0"
+MLX_LM_SURUMU = "0.32.2"
+# mlx-lm'nin modeli yüklemek için kullandığı paketler de denenmiş sürümlerine sabitlenir; yeni
+# bir sürüm başka bir bilgisayardaki kurulumu bozmasın.
+YARDIMCI_PAKETLER = ("transformers==5.27.1", "tokenizers==0.23.3", "huggingface-hub==2.8.0")
+EN_AZ_BELLEK_GB = 24
+LAUNCHD_ETIKETI = "local.baroilantakibi"
+LAUNCH_AGENTS = Path.home() / "Library" / "LaunchAgents"
+SYSTEMD_ADI = "baroilantakibi"
+SYSTEMD_KLASORU = Path.home() / ".config" / "systemd" / "user"
+UV_KOPYASI = KLASOR / "Araclar" / "uv"  # uv bilgisayarda yoksa kurulumun indirdiği kopya
 
 # ---------------------------------------------------------------- yapay zeka analizi
 # İlanları yerel bir dil modeli değerlendirir. Model, Ayarlar.json'daki "yapay_zeka" ayarıyla
@@ -170,14 +206,98 @@ Yalnızca ilanda yazanı kullan: ilanda olmayan bir şartı, ilçeyi ya da çal�
 
 Örnek çıktı: {"tur": "Isveren", "uygunluk": "uygun", "gerekce": "...", "ozet": "...", "sartlar": ["..."]}"""
 
+# Başvuru mesajı talimatı. {profil} ana süreçte, {hazir_mesaj} (kullanıcının o ilanın başlığıyla
+# doldurulmuş hazır mesajı) alt süreçte her ilan için yerine konur. Modelin yazdığı mesaj
+# mesaj_dogrula() ile denetlenir; geçmezse hazır mesaj olduğu gibi kullanılır.
+MESAJ_TALIMATI = """Bir iş ilanına, aşağıdaki kişi adına ilanı verene WhatsApp'tan gönderilecek bir başvuru mesajı yazıyorsun. Yalnızca mesajın metnini yaz; açıklama, başlık ya da tırnak ekleme.
+
+Kişi:
+{profil}
+
+Kişinin kendi hazır mesajı:
+{hazir_mesaj}
+
+Kurallar:
+- Mesajı hazır mesajı temel alarak bu ilana göre yaz. Hazır mesajdaki adları (kişinin adı, okulu, baro ve benzerleri) ve bilgileri aynen koru.
+- İlanın kişiye uygunluğu sana ilanla birlikte verilir:
+  * "uygun" ya da "belki uygun" ise kişi bu işe başvuruyor: ilandaki işe başvurduğunu açıkça yaz, başka bir iş sorma. Bu işler mezuniyet istemediği için mezuniyetten ve avukatlık stajından söz etme.
+  * İlan deneyim istiyorsa ve kişinin deneyimi yukarıda yazmıyorsa deneyimi varmış gibi yazma; deneyimi olmadığını en fazla kısa bir ifadeyle belirt ve yine de bu işe başvurmak istediğini söyle.
+  * "uygun değil" ise nedenini tek cümleyle dürüstçe belirt (örneğin henüz mezun olmadığı için avukat ya da stajyer avukat olarak çalışamayacağını) ve büroda kendisine uygun başka bir iş olup olmadığını sor.
+- Kişi hakkında yalnızca yukarıda yazanları kullan. Kişinin nerede yaşadığını yazma. Tam ya da yarı zamanlı çalışabileceğini, deneyimini, becerilerini, kişilik özelliklerini ve bildiği programları uydurma; ilandaki bir şartı kişi karşılıyormuş gibi yazma.
+- İlanı verene "Merhaba" ya da "Sayın" ve ilandaki adıyla hitap et; "Bey" ya da "Hanım" yazma, cinsiyet varsayma. Tamamı büyük harfle yazılmış adları ve başlıkları olağan yazımla yaz (örneğin "AKSOY HUKUK BÜROSU" yerine "Aksoy Hukuk Bürosu").
+- Resmî ve saygılı Türkçe; 3 ile 6 cümle, en fazla 600 karakter. Emoji, bağlantı ve madde işareti kullanma."""
+
 TURLER = ("Isveren", "Aday", "GiderOrtagi")
 UYGUNLUK_SIRASI = {"uygun": 0, "belki": 1, "uygun_degil": 2}
 UYGUNLUK_ADI = {"uygun": "Sana uygun", "belki": "Belki uygun", "uygun_degil": "Sana uygun değil"}
+UYGUNLUK_MODELE = {"uygun": "uygun", "belki": "belki uygun", "uygun_degil": "uygun değil"}
+EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]")
+# Kişi hakkında iddia taşıyan kalıplar (deneyim, beceri, yaşadığı yer, çalışabileceği saatler,
+# kendini övme): kaynakta (hazır mesaj, profil, ilan) aynen geçmiyorsa mesaj reddedilir.
+IDDIA = re.compile(r"\b(deneyimliyim|tecrübeliyim|deneyimim var|tecrübem var|çalıştım|"
+                   r"çalışmaktayım|çalışıyorum|hakimim|hâkimim|sertifikam\w*|mezunuyum|"
+                   r"yaşıyorum|yaşamaktayım|ikamet\w*|imk[aâ]nım\w*|müsaitim|"
+                   r"becerileri?m\w*|yetkinlikleri?m\w*|prensipleri?m\w*|özellikleri?m\w*|"
+                   r"hakimiyetim\w*|hâkimiyetim\w*|tecrübelerim\w*|deneyimlerim\w*)\b",
+                   re.IGNORECASE)
 
 
 def ilan_metni(ilan):
     return (f'İlanı veren: {ilan.get("veren", "")}\nBaşlık: {ilan.get("baslik", "")}\n'
             f'İlan detayı: {ilan.get("detay", "") or "(detay yok)"}')
+
+
+def ozel_adlar(sablon):
+    # Hazır mesajda cümle başında olmayan, büyük harfle başlayan kelimeler (kişinin adı, okulu,
+    # baro gibi). Modelin yazdığı mesajda bunların hepsi geçmelidir.
+    metin = sablon.replace("{ilan_basligi}", " ")
+    adlar = []
+    for m in re.finditer(r"[^\W\d_]+", metin):
+        once = metin[:m.start()].rstrip()
+        if once and once[-1] not in ".!?:" and m.group()[0].isupper() and m.group() not in adlar:
+            adlar.append(m.group())
+    return adlar
+
+
+def mesaj_dogrula(ham, sablon, kaynak):
+    """Modelin yazdığı başvuru mesajını denetler; (mesaj, None) ya da (None, neden) döndürür.
+    kaynak, mesajın dayanabileceği metindir (hazır mesaj, profil ve ilan): mesajdaki her sayı ve
+    kişi hakkındaki her iddia kaynakta geçmelidir."""
+    m = re.sub(r"^```\w*\s*|\s*```$", "", (ham or "").strip()).strip().strip('"“”').strip()
+    m = re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+", " ", m))
+    # Model büyük harfli başlıkları çevirirken bazen "KATip" gibi yarım kalmış yazım üretir;
+    # böyle kelimeler olağan yazıma ("Katip") çevrilir.
+    m = re.sub(r"\b([A-ZÇĞİÖŞÜ])([A-ZÇĞİÖŞÜ]+)([a-zçğıöşü]+)\b",
+               lambda k: k.group(1) + k.group(2).replace("I", "ı").replace("İ", "i").lower()
+               + k.group(3), m)
+    if not 80 <= len(m) <= MESAJ_EN_UZUN:
+        return None, f"uzunluk {len(m)} karakter"
+    if re.search(r"https?://|www\.|@", m):
+        return None, "bağlantı ya da e-posta var"
+    if EMOJI.search(m):
+        return None, "emoji var"
+    if re.search(r"\b(Bey|Hanım)\b", m):
+        return None, "cinsiyet varsayan hitap var"
+    sayi = next((s for s in re.findall(r"\d+", m) if s not in kaynak), None)
+    if sayi:
+        return None, f"kaynakta olmayan sayı ({sayi})"
+    ad = next((a for a in ozel_adlar(sablon) if a not in m), None)
+    if ad:
+        return None, f"hazır mesajdaki \"{ad}\" mesajda yok"
+    iddia = next((i for i in IDDIA.findall(m) if i.lower() not in kaynak.lower()), None)
+    if iddia:
+        return None, f"kaynakta olmayan iddia ({iddia})"
+    return m, None
+
+
+def mesaj_gerekli_mi(ilan, kayit):
+    # İlanda cep telefonu ya da e-posta varsa ve bunlara daha önce başka bir ilan için hazır
+    # mesaj verilmediyse ilan için başvuru mesajı yazılır.
+    cep, eposta = iletisim_bul(ilan)
+    hedefler = [(tur, deger) for tur, deger in (("telefon", cep), ("eposta", eposta)) if deger]
+    return bool(hedefler) and not any(
+        kayit[tur].get(deger) and kayit[tur][deger]["anahtar"] != ilan["anahtar"]
+        for tur, deger in hedefler)
 
 
 def json_nesnesi_bul(ham):
@@ -211,9 +331,11 @@ def analiz_dogrula(s):
 
 
 def analiz_calistir():
-    """--analiz: modelin Python'unda çalışır. İsteği (model, sürüm, talimat, ilanlar) standart
+    """--analiz: modelin Python'unda çalışır. İsteği (model, sürüm, talimatlar, ilanlar) standart
     girdiden okur ve her ilan için modelin ham yanıtını bir JSON satırı olarak standart çıktıya
-    yazar. Model kütüphanesinin yazdıkları (yükleme çubuğu gibi) standart hataya gider."""
+    yazar. İlanda hazır mesaj varsa ve model ilanı işveren ilanı bulduysa aynı satıra modelin
+    yazdığı başvuru mesajı da eklenir. Model kütüphanesinin yazdıkları (yükleme çubuğu gibi)
+    standart hataya gider."""
     cikti, sys.stdout = sys.stdout, sys.stderr
     istek = json.load(sys.stdin)
     from mlx_lm import generate, load
@@ -223,15 +345,22 @@ def analiz_calistir():
     sampler = make_sampler(temp=0.0)  # aynı ilana her seferinde aynı yanıt
     cikti.write(json.dumps({"yuklendi": True}) + "\n")
     cikti.flush()
-    for ilan in istek["ilanlar"]:
-        mesajlar = [{"role": "system", "content": istek["talimat"]},
-                    {"role": "user", "content": ilan_metni(ilan)}]
-        # Düşünme kapalıdır: model doğrudan JSON yanıtını yazar.
+    def yanit(talimat, kullanici, en_fazla):
+        mesajlar = [{"role": "system", "content": talimat}, {"role": "user", "content": kullanici}]
+        # Düşünme kapalıdır: model doğrudan yanıtı yazar.
         prompt = tokenizer.apply_chat_template(mesajlar, add_generation_prompt=True,
                                                enable_thinking=False)
-        ham = generate(model, tokenizer, prompt=prompt, max_tokens=500, sampler=sampler)
-        cikti.write(json.dumps({"anahtar": ilan["anahtar"], "ham": ham}, ensure_ascii=False)
-                    + "\n")
+        return generate(model, tokenizer, prompt=prompt, max_tokens=en_fazla, sampler=sampler)
+
+    for ilan in istek["ilanlar"]:
+        satir = {"anahtar": ilan["anahtar"], "ham": yanit(istek["talimat"], ilan_metni(ilan), 500)}
+        s = analiz_dogrula(json_nesnesi_bul(satir["ham"]))
+        if ilan.get("hazir") and istek.get("mesaj_talimati") and s and s["tur"] == "Isveren":
+            talimat = istek["mesaj_talimati"].replace("{hazir_mesaj}", ilan["hazir"])
+            kullanici = (ilan_metni(ilan) + f'\nBu ilanın kişiye uygunluğu: '
+                         f'{UYGUNLUK_MODELE[s["uygunluk"]]}. {s["gerekce"]}')
+            satir["mesaj_ham"] = yanit(talimat, kullanici, 400)
+        cikti.write(json.dumps(satir, ensure_ascii=False) + "\n")
         cikti.flush()
     return 0
 
@@ -239,7 +368,8 @@ def analiz_calistir():
 def ilanlari_analiz_et(ilanlar, ayarlar):
     """İlanları yapay zekaya değerlendirtir ve (sonuçlar, hata) döndürür. Sonuçlar ilan anahtarından
     analize giden bir sözlüktür; değerlendirilemeyen ilan sözlükte yer almaz ve hata nedenini
-    anlatır. Bütün ilanlar değerlendirildiyse hata None olur."""
+    anlatır. Bütün ilanlar değerlendirildiyse hata None olur. Modelin yazdığı başvuru mesajı
+    denetimden geçerse analizin "mesaj" alanına konur."""
     if not ilanlar:
         return {}, None
     yz = ayarlar.get("yapay_zeka") or {}
@@ -249,9 +379,15 @@ def ilanlari_analiz_et(ilanlar, ayarlar):
         return {}, "Ayarlar.json'daki yapay_zeka ayarı eksik (model ve profil gerekir)"
     if not os.access(python, os.X_OK):
         return {}, f"modelin Python'u bulunamadı ({python})"
+    sablon = (ayarlar.get("hazir_mesaj") or "").strip()
+    kayit = baglanti_kaydi_oku()
+    hazir = {x["anahtar"]: hazir_metin(sablon, x) for x in ilanlar
+             if sablon and yz.get("kisisel_mesaj", True) is not False and mesaj_gerekli_mi(x, kayit)}
     istek = {"model": model, "surum": yz.get("surum"), "talimat": TALIMAT.replace("{profil}", profil),
-             "ilanlar": [{k: x.get(k, "") for k in ("anahtar", "veren", "baslik", "detay")}
-                         for x in ilanlar]}
+             "mesaj_talimati": MESAJ_TALIMATI.replace("{profil}", profil),
+             "ilanlar": [dict({k: x.get(k, "") for k in ("anahtar", "veren", "baslik", "detay")},
+                              hazir=hazir.get(x["anahtar"], "")) for x in ilanlar]}
+    metinler = {x["anahtar"]: ilan_metni(x) for x in ilanlar}
     # Model internete çıkmaz: ağırlıklar yalnızca diskteki önbellekten okunur.
     ortam = dict(os.environ, HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1",
                  TOKENIZERS_PARALLELISM="false")
@@ -288,8 +424,17 @@ def ilanlari_analiz_et(ilanlar, ayarlar):
                         continue
                     bitis = time.time() + ILAN_ANALIZ_SN
                     s = analiz_dogrula(json_nesnesi_bul(v.get("ham"))) if "anahtar" in v else None
-                    if s:
-                        sonuclar[v["anahtar"]] = s
+                    if not s:
+                        continue
+                    sonuclar[v["anahtar"]] = s
+                    if s["tur"] == "Isveren" and v.get("mesaj_ham") and v["anahtar"] in hazir:
+                        kaynak = "\n".join((hazir[v["anahtar"]], profil, metinler[v["anahtar"]]))
+                        mesaj, neden = mesaj_dogrula(v["mesaj_ham"], sablon, kaynak)
+                        if mesaj:
+                            s["mesaj"] = mesaj
+                        else:
+                            gunluk(f"yapay zekanın yazdığı başvuru mesajı denetimden geçmedi "
+                                   f"({neden}); hazır mesaj kullanılacak")
             if hata is None:
                 try:
                     p.wait(timeout=60)
@@ -503,7 +648,9 @@ def hazir_mesaj_satirlari(ilan, sablon, kayit, kapsam, simdi):
     for tur, deger in hedefler:
         kayit[tur].setdefault(deger, {"anahtar": ilan["anahtar"], "tarih": f"{simdi:%d.%m.%Y}",
                                       "veren": ilan["veren"], "baslik": ilan["baslik"]})
-    metin = hazir_metin(sablon, ilan)
+    # Yapay zekanın bu ilan için yazdığı mesaj; yoksa (yazılmadıysa ya da denetimden geçmediyse)
+    # hazır mesaj olduğu gibi.
+    metin = (ilan.get("analiz") or {}).get("mesaj") or hazir_metin(sablon, ilan)
     if cep and basvuru_kapsaminda_mi(ilan, kapsam):
         b = kayit["telefon"][cep].setdefault("basvuru", {"durum": "bekliyor", "deneme": 0,
                                                         "metin": metin})
@@ -1213,6 +1360,420 @@ def kayda_ekle(ayarlar, mesaj):
     except OSError as e:
         print(f"Kayıt dosyasına yazılamadı: {e}", file=sys.stderr)
 
+# ---------------------------------------------------------------- kurulum (--kur)
+# Kurulum tek komutla yapılır ve yeniden çalıştırılırsa yapılmış adımları atlar. Her şey betiğin
+# klasörüne (ModelOrtami, Araclar/uv, Ayarlar.json) ve kullanıcının kendi zamanlayıcısına kurulur;
+# yönetici parolası istenmez, bilgisayarın sistem Python'una paket kurulmaz.
+
+
+def sor(soru, varsayilan=""):
+    try:
+        yanit = input(soru).strip()
+    except EOFError:
+        raise SystemExit("\nKurulum yarıda bırakıldı: soruya yanıt verilmedi.")
+    return yanit or varsayilan
+
+
+def evet_mi(soru, varsayilan=True):
+    while True:
+        y = sor(soru + (" [E/h] " if varsayilan else " [e/H] ")).lower()
+        if not y:
+            return varsayilan
+        if y in ("e", "evet", "y", "yes"):
+            return True
+        if y in ("h", "hayır", "hayir", "n", "no"):
+            return False
+
+
+def adim(metin):
+    print(f"\n== {metin}", flush=True)
+
+
+def komut_calistir(komut, ortam=None):
+    # Komutun çıktısı (indirme çubukları gibi) doğrudan terminalde görünür.
+    komut = [str(x) for x in komut]
+    print("   " + " ".join(komut), flush=True)
+    r = subprocess.run(komut, env=ortam)
+    if r.returncode:
+        raise RuntimeError(f"komut başarısız oldu (çıkış kodu {r.returncode}): {komut[0]}")
+
+
+def toplam_bellek_gb():
+    try:
+        if MAC:
+            r = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True)
+            return int(r.stdout) / 2 ** 30
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for satir in f:
+                if satir.startswith("MemTotal:"):
+                    return int(satir.split()[1]) / 2 ** 20
+    except (OSError, ValueError):
+        pass
+    return 0.0
+
+
+def nvidia_bilgisi():
+    # En büyük NVIDIA ekran kartının belleği (GB) ve sürücünün CUDA ana sürümü; kart yoksa None.
+    if not shutil.which("nvidia-smi"):
+        return None
+    try:
+        bellek = subprocess.run(["nvidia-smi", "--query-gpu=memory.total",
+                                 "--format=csv,noheader,nounits"], capture_output=True,
+                                text=True, timeout=30).stdout.split()
+        ozet = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    cuda = re.search(r"CUDA Version:\s*(\d+)", ozet)
+    bellek = [int(x) for x in bellek if x.isdigit()]
+    return (max(bellek) / 1024, int(cuda.group(1))) if bellek and cuda else None
+
+
+def mlx_paketi():
+    """Bu bilgisayara kurulacak MLX paketini döndürür: (paket, None) ya da model bu bilgisayarda
+    çalışamıyorsa (None, neden)."""
+    bellek = toplam_bellek_gb()
+    if MAC:
+        if platform.machine() != "arm64":
+            return None, ("model Apple Silicon (M1 ya da daha yeni) işlemcili bir Mac ister; bu Mac "
+                          "Intel işlemcili")
+        surum = platform.mac_ver()[0] or "0"
+        if int(surum.split(".")[0]) < 15:
+            return None, f"model ortamı macOS 15 ya da daha yenisini ister (bu Mac: macOS {surum})"
+        if bellek < EN_AZ_BELLEK_GB - 0.5:
+            return None, (f"model en az {EN_AZ_BELLEK_GB} GB bellek ister (bu Mac: "
+                          f"{bellek:.0f} GB)")
+        return f"mlx=={MLX_SURUMU}", None
+    if platform.machine() not in ("x86_64", "aarch64"):
+        return None, f"MLX bu işlemci için yok ({platform.machine()})"
+    glibc = os.confstr("CS_GNU_LIBC_VERSION") if "CS_GNU_LIBC_VERSION" in os.confstr_names else ""
+    m = re.search(r"(\d+)\.(\d+)", glibc or "")
+    if not m or (int(m.group(1)), int(m.group(2))) < (2, 39):
+        return None, ("MLX bu Linux'ta kurulamaz: glibc 2.39 ya da daha yenisi gerekir (Ubuntu "
+                      f"24.04, Debian 13, Fedora 40 ya da daha yenisi); bu sistemde: "
+                      f"{glibc or 'bilinmiyor'}")
+    gpu = nvidia_bilgisi()
+    if gpu and gpu[0] >= 20:
+        return f"mlx[cuda{13 if gpu[1] >= 13 else 12}]=={MLX_SURUMU}", None
+    kart = f"bu bilgisayardaki kartın belleği {gpu[0]:.0f} GB" if gpu else "NVIDIA kartı bulunamadı"
+    return None, ("model Linux'ta en az 20 GB belleği olan bir NVIDIA ekran kartı ister "
+                  f"({kart}). İşlemcide çalıştırıldığında bir ilanın değerlendirilmesi "
+                  "kullanılamayacak kadar uzun sürer.")
+
+
+def uv_bul():
+    adaylar = [shutil.which("uv"), str(UV_KOPYASI), str(Path.home() / ".local" / "bin" / "uv"),
+               str(Path.home() / ".cargo" / "bin" / "uv"), "/opt/homebrew/bin/uv",
+               "/usr/local/bin/uv"]
+    return next((a for a in adaylar if a and os.access(a, os.X_OK)), None)
+
+
+def indir(url, zaman_asimi=120):
+    istek = urllib.request.Request(url, headers={"User-Agent": "BaroIlanTakibi-kurulum"})
+    with urllib.request.urlopen(istek, timeout=zaman_asimi) as yanit:
+        return yanit.read()
+
+
+def uv_indir():
+    """uv'nin resmî sürümünü GitHub'dan indirir, yayımlanan SHA-256 özetiyle doğrular ve
+    UV_KOPYASI'na koyar. uv, model ortamı için Python'u ve paketleri kurar."""
+    mimari = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64",
+              "amd64": "x86_64"}.get(platform.machine().lower())
+    if not mimari:
+        raise RuntimeError(f"uv bu işlemci için yok ({platform.machine()})")
+    ad = f"uv-{mimari}-{'apple-darwin' if MAC else 'unknown-linux-gnu'}"
+    url = f"https://github.com/astral-sh/uv/releases/latest/download/{ad}.tar.gz"
+    print(f"   {url}", flush=True)
+    veri = indir(url)
+    beklenen = indir(url + ".sha256").decode().split()[0].lower()
+    if hashlib.sha256(veri).hexdigest() != beklenen:
+        raise RuntimeError("indirilen uv'nin özeti yayımlanan özetle tutmadı; kurulum durduruldu")
+    with tarfile.open(fileobj=io.BytesIO(veri), mode="r:gz") as t:
+        uye = t.extractfile(f"{ad}/uv")
+        if uye is None:
+            raise RuntimeError("uv arşivinde beklenen dosya yok")
+        icerik = uye.read()
+    UV_KOPYASI.parent.mkdir(exist_ok=True)
+    gecici = UV_KOPYASI.with_name("uv.indiriliyor")
+    gecici.write_bytes(icerik)
+    gecici.chmod(0o755)
+    os.replace(gecici, UV_KOPYASI)
+    return str(UV_KOPYASI)
+
+
+def model_ortami_calisiyor_mu():
+    if not os.access(MODEL_PYTHON, os.X_OK):
+        return False
+    r = subprocess.run([str(MODEL_PYTHON), "-c", "import mlx.core, mlx_lm"], capture_output=True)
+    return r.returncode == 0
+
+
+def model_ortamini_kur(paket):
+    if model_ortami_calisiyor_mu():
+        print("Model ortamı zaten kurulu.")
+        return
+    uv = uv_bul()
+    if not uv:
+        print("uv bulunamadı; resmî sürümü indiriliyor (yaklaşık 20 MB).")
+        uv = uv_indir()
+    ortam_klasoru = MODEL_PYTHON.parent.parent
+    if ortam_klasoru.exists():
+        shutil.rmtree(ortam_klasoru)  # yarım kalmış bir kurulum
+    print("Model ortamı kuruluyor: Python ve MLX paketleri indirilecek (birkaç yüz MB).")
+    komut_calistir([uv, "venv", "--python", MODEL_PYTHON_SURUMU, ortam_klasoru])
+    komut_calistir([uv, "pip", "install", "--python", MODEL_PYTHON, f"mlx-lm=={MLX_LM_SURUMU}",
+                    paket, *YARDIMCI_PAKETLER])
+    if not model_ortami_calisiyor_mu():
+        raise RuntimeError("model ortamı kuruldu ama MLX yüklenemiyor")
+
+
+MODEL_DENETIM_KODU = r"""
+import json, sys
+from pathlib import Path
+from huggingface_hub import snapshot_download
+try:
+    yol = Path(snapshot_download(sys.argv[1], revision=sys.argv[2] or None, local_files_only=True))
+except Exception:
+    sys.exit(1)
+dizin = yol / "model.safetensors.index.json"
+dosyalar = set(json.loads(dizin.read_text())["weight_map"].values()) if dizin.exists() else set()
+gerekli = {"config.json"} | (dosyalar or {"model.safetensors"})
+sys.exit(0 if all((yol / f).exists() for f in gerekli) else 1)
+"""
+
+
+def model_indirildi_mi(model, surum):
+    r = subprocess.run([str(MODEL_PYTHON), "-c", MODEL_DENETIM_KODU, model, surum or ""],
+                       capture_output=True, env=dict(os.environ, HF_HUB_OFFLINE="1"))
+    return r.returncode == 0
+
+
+def modeli_indir(model, surum):
+    if model_indirildi_mi(model, surum):
+        print(f"Model zaten indirilmiş ({model}).")
+        return True
+    bos = shutil.disk_usage(Path.home()).free / 2 ** 30
+    if bos < MODEL_BOYUTU_GB + 4:
+        raise RuntimeError(f"model için diskte en az {MODEL_BOYUTU_GB + 4} GB boş yer gerekir "
+                           f"(şu an {bos:.0f} GB boş)")
+    print(f"Model ({model}) yaklaşık {MODEL_BOYUTU_GB} GB. Diskte {bos:.0f} GB boş yer var. "
+          "Model bir kez indirilir, sonra internetsiz çalışır.")
+    if not evet_mi("Model şimdi indirilsin mi?"):
+        return False
+    komut_calistir([MODEL_PYTHON, "-c", "import sys; from huggingface_hub import "
+                    "snapshot_download; snapshot_download(sys.argv[1], revision=sys.argv[2] or None)",
+                    model, surum or ""], ortam=dict(os.environ, HF_HUB_DISABLE_TELEMETRY="1"))
+    if not model_indirildi_mi(model, surum):
+        raise RuntimeError("model indirildi ama dosyaları eksik görünüyor; komutu yeniden çalıştırın")
+    return True
+
+
+def numara_duzelt(ham):
+    # 0532..., 532..., +90 532... ya da 90532... biçimlerini 90532XXXXXXX biçimine getirir.
+    r = re.sub(r"\D", "", ham or "")
+    if r.startswith("0"):
+        r = "9" + r
+    elif r.startswith("5") and len(r) == 10:
+        r = "90" + r
+    return r if re.fullmatch(r"905\d{9}", r) else None
+
+
+def ayarlari_hazirla():
+    """Ayarlar.json yoksa birkaç soruyla oluşturur; varsa yalnızca eksik yapay zeka ayarlarını
+    tamamlar ve kullanıcının yazdıklarına dokunmaz."""
+    ayarlar = oku_json(AYARLAR, None)
+    ornek = oku_json(KLASOR / "AyarlarOrnek.json", {})
+    yeni = ayarlar is None
+    if yeni:
+        print("Ayar dosyası (Ayarlar.json) oluşturuluyor. Bilgilerin yalnızca bu bilgisayarda "
+              "kalır, GitHub'a gönderilmez.\n")
+        while True:
+            ham = sor("1) WhatsApp numaran. Günlük ilan mesajı kendi sohbetine bu numarayla gelir "
+                      "(örnek: 0532 123 45 67; boş bırakırsan WhatsApp kullanılmaz): ")
+            numara = numara_duzelt(ham) if ham else ""
+            if numara is not None:
+                break
+            print("   Numara anlaşılamadı; 05 ile başlayan cep telefonu numaranı yaz.")
+        print("\n2) Kendini birkaç cümleyle anlat. Yapay zeka ilanların sana uygun olup olmadığına "
+              "ve başvuru mesajlarına bununla karar verir. Okulunu ve sınıfını ya da mezuniyetini, "
+              "nerede yaşadığını ve hangi işlere başvurabileceğini yaz.")
+        profil = ""
+        while not profil:
+            profil = sor("> ")
+        print("\n3) İlan verenlere gidecek hazır mesajın. Adını ve okulunu da yaz; yapay zeka bu "
+              "mesajı her ilana göre uyarlar. İlanın başlığının geçeceği yere {ilan_basligi} "
+              "yazabilirsin. Boş bırakırsan şu örnek kullanılır:\n   "
+              + ornek.get("hazir_mesaj", ""))
+        hazir = sor("> ", ornek.get("hazir_mesaj", ""))
+        ayarlar = {"whatsapp_numara": numara, "kayit_dosyasi": "", "hazir_mesaj": hazir,
+                   "otomatik_basvuru": "kapali", "yapay_zeka": {"profil": profil}}
+    yz = ayarlar.setdefault("yapay_zeka", {})
+    degisti = yeni
+    for anahtar, deger in (("model", VARSAYILAN_MODEL), ("surum", VARSAYILAN_SURUM)):
+        if not yz.get(anahtar):
+            yz[anahtar] = deger
+            degisti = True
+    if not (yz.get("profil") or "").strip():
+        print("Ayarlar.json'da yapay_zeka.profil yok. Kendini birkaç cümleyle anlat (okul, sınıf "
+              "ya da mezuniyet, yaşadığın yer, başvurabileceğin işler):")
+        while not (yz.get("profil") or "").strip():
+            yz["profil"] = sor("> ")
+        degisti = True
+    if degisti:
+        json_yaz(AYARLAR, ayarlar)
+        print("Ayarlar.json kaydedildi." if yeni else "Ayarlar.json'daki eksik ayarlar tamamlandı.")
+    else:
+        print("Ayarlar.json zaten var; dokunulmadı.")
+    return ayarlar
+
+
+def modeli_dene(ayarlar):
+    # Uydurma bir ilanla modelin bu bilgisayarda baştan sona çalıştığı denenir; hiçbir şey
+    # gönderilmez ve kaydedilmez.
+    ornek = {"anahtar": "kurulum-denemesi", "tarih": f"{datetime.now():%d.%m.%Y}",
+             "veren": "Örnek Hukuk Bürosu", "baslik": "Büromuza sekreter alınacaktır",
+             "detay": "Selçuklu'daki büromuzda tam zamanlı çalışacak sekreter alınacaktır. "
+                      "İletişim: 0500 000 00 00", "telefon": "0500 000 00 00", "eposta": ""}
+    print("Model uydurma bir ilanla deneniyor (ilk yüklemede birkaç dakika sürebilir)...",
+          flush=True)
+    sonuc, hata = ilanlari_analiz_et([ornek], ayarlar)
+    s = sonuc.get(ornek["anahtar"])
+    if not s:
+        raise RuntimeError(f"model denenemedi: {hata}")
+    print(f'   Örnek ilan: "{ornek["baslik"]}"')
+    if s["tur"] == "Isveren":
+        print(f'   Değerlendirme: {UYGUNLUK_ADI[s["uygunluk"]]}. {s.get("gerekce", "")}')
+    else:
+        print(f'   Değerlendirme: tür {s["tur"]} (işveren ilanı beklenirdi)')
+    if s.get("mesaj"):
+        print("   Yapay zekanın bu ilan için yazdığı başvuru mesajı:\n   "
+              + s["mesaj"].replace("\n", "\n   "))
+
+
+def korumali_klasorde_mi():
+    # macOS, arka planda çalışan programların Masaüstü, Belgeler, İndirilenler ve iCloud Drive
+    # klasörlerine erişmesini engeller; betik orada zamanlayıcıyla çalışamaz.
+    if not MAC:
+        return False
+    korumali = [Path.home() / ad for ad in ("Desktop", "Documents", "Downloads")]
+    korumali.append(Path.home() / "Library" / "Mobile Documents")
+    return any(KLASOR == k or k in KLASOR.parents for k in korumali)
+
+
+def zamanlayici_python():
+    return "/usr/bin/python3" if os.access("/usr/bin/python3", os.X_OK) else sys.executable
+
+
+def zamanlayiciyi_kur():
+    """macOS'ta launchd, Linux'ta systemd kullanıcı zamanlayıcısını bu klasöre göre kurar:
+    saat 05.00'te, açılışta ve her 15 dakikada bir. Kurulunca betik bir kez hemen çalışır."""
+    betik, log = str(KLASOR / "BaroIlanTakibi.py"), str(KLASOR / "Gunluk.log")
+    if MAC:
+        LAUNCH_AGENTS.mkdir(parents=True, exist_ok=True)
+        yol = LAUNCH_AGENTS / f"{LAUNCHD_ETIKETI}.plist"
+        icerik = {"Label": LAUNCHD_ETIKETI, "ProgramArguments": [zamanlayici_python(), "-I", betik],
+                  "EnvironmentVariables": {"LANG": "tr_TR.UTF-8", "PYTHONIOENCODING": "utf-8"},
+                  "ProcessType": "Background", "RunAtLoad": True,
+                  "StartCalendarInterval": {"Hour": KONTROL_SAATI, "Minute": 0},
+                  "StartInterval": 900, "StandardOutPath": log, "StandardErrorPath": log}
+        yol.write_bytes(plistlib.dumps(icerik))
+        hedef = f"gui/{os.getuid()}"
+        subprocess.run(["launchctl", "bootout", f"{hedef}/{LAUNCHD_ETIKETI}"],
+                       capture_output=True)
+        r = subprocess.run(["launchctl", "bootstrap", hedef, str(yol)], capture_output=True,
+                           text=True)
+        if r.returncode:
+            raise RuntimeError(f"launchd zamanlayıcısı kurulamadı: {(r.stderr or r.stdout).strip()}")
+        print(f"launchd zamanlayıcısı kuruldu ({yol}).")
+        return
+    SYSTEMD_KLASORU.mkdir(parents=True, exist_ok=True)
+    (SYSTEMD_KLASORU / f"{SYSTEMD_ADI}.service").write_text(
+        "[Unit]\nDescription=Baro ilan tahtası takibi\n\n[Service]\nType=oneshot\n"
+        f'ExecStart={zamanlayici_python()} -I "{betik}"\nEnvironment=LANG=C.UTF-8\n'
+        f"StandardOutput=append:{log}\nStandardError=append:{log}\nNice=10\n"
+        "TimeoutStartSec=3h\n", encoding="utf-8")
+    (SYSTEMD_KLASORU / f"{SYSTEMD_ADI}.timer").write_text(
+        "[Unit]\nDescription=Baro ilan tahtası takibi zamanlayıcısı\n\n[Timer]\n"
+        f"Unit={SYSTEMD_ADI}.service\nOnCalendar=*-*-* {KONTROL_SAATI:02d}:00:00\n"
+        "Persistent=true\nOnStartupSec=1min\nOnUnitActiveSec=15min\nAccuracySec=1min\n\n"
+        "[Install]\nWantedBy=timers.target\n", encoding="utf-8")
+    for komut in (["systemctl", "--user", "daemon-reload"],
+                  ["systemctl", "--user", "enable", "--now", f"{SYSTEMD_ADI}.timer"]):
+        r = subprocess.run(komut, capture_output=True, text=True)
+        if r.returncode:
+            raise RuntimeError(f"systemd zamanlayıcısı kurulamadı: {(r.stderr or r.stdout).strip()}")
+    print(f"systemd zamanlayıcısı kuruldu ({SYSTEMD_KLASORU / (SYSTEMD_ADI + '.timer')}).")
+    print("Bilgisayarda oturum açılmadan da çalışması için (sürekli açık duran ekransız bir "
+          f"cihazda) bir kez şunu çalıştır: sudo loginctl enable-linger {os.environ.get('USER', '$USER')}")
+
+
+def kur(kilit):
+    """--kur: kurulumu baştan sona yapar. Başarılıysa 0 döner."""
+    print("Baro İlan Takibi kurulumu. Yapılmış adımlar atlanır; komut istendiği kadar yeniden "
+          "çalıştırılabilir.")
+    adim("1/6 Sistem denetleniyor")
+    if korumali_klasorde_mi():
+        print(f"Betik macOS'un korumalı bir klasöründe ({KLASOR}). macOS, arka planda çalışan "
+              "programların bu klasöre erişmesini engeller. Klasörü şuraya taşıyıp komutu orada "
+              f"yeniden çalıştır:\n   {Path.home() / 'Library' / 'Application Support' / 'BaroIlanTakibi'}")
+        return 1
+    if not os.access(CHROME, os.X_OK):
+        print("Google Chrome bulunamadı. Betik ilan tahtasını ve WhatsApp Web'i Chrome ile açar. "
+              + ("Chrome'u https://www.google.com/chrome adresinden kurup " if MAC else
+                 "Google Chrome'u (.deb ya da .rpm paketi) ya da Chromium'u kurup ")
+              + "komutu yeniden çalıştır.")
+        return 1
+    paket, neden = mlx_paketi()
+    if not paket:
+        print(f"Yapay zeka modeli bu bilgisayarda çalışamaz: {neden}. Kurulum durduruldu; hiçbir "
+              "şey indirilmedi.")
+        return 1
+    print(f"Sistem uygun: {platform.system()} {platform.machine()}, "
+          f"{toplam_bellek_gb():.0f} GB bellek, Chrome bulundu, model paketi {paket}.")
+    try:
+        adim("2/6 Ayarlar")
+        ayarlar = ayarlari_hazirla()
+        adim("3/6 Model ortamı")
+        model_ortamini_kur(paket)
+        adim("4/6 Yapay zeka modeli")
+        yz = ayarlar["yapay_zeka"]
+        if not modeli_indir(yz["model"], yz.get("surum")):
+            print("Model indirilmeden betik ilanları değerlendiremez. Hazır olduğunda komutu "
+                  "yeniden çalıştır; yapılmış adımlar atlanır.")
+            return 1
+        modeli_dene(ayarlar)
+        adim("5/6 WhatsApp")
+        numara = ayarlar.get("whatsapp_numara")
+        if not numara:
+            print("Ayarlar.json'da WhatsApp numarası yok; WhatsApp adımı atlandı.")
+        elif (evet_mi("WhatsApp Web daha önce bağlanmış görünüyor. Yeniden bağlansın mı?", False)
+              if WHATSAPP_PROFILI.exists() else
+              evet_mi("WhatsApp Web şimdi bağlansın mı? Telefonla bir QR kodu okutacaksın.")):
+            ekran_yok = LINUX and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+            if whatsapp_bagla(terminal=ekran_yok):
+                durum = oku_json(DURUM, {"gorulen": {}})
+                durum.pop("whatsapp_beklet", None)
+                durum.pop("son_whatsapp_hatasi", None)
+                kaydet(durum)
+                if evet_mi("Kendine bir deneme mesajı gönderilsin mi?"):
+                    hata = whatsapp_gonder(numara, "*Baro ilan takibi: kurulum tamamlandı*\n"
+                                           "İlan mesajları her sabah bu sohbete gelecek.")
+                    print(f"Deneme mesajı gönderilemedi: {hata}" if hata
+                          else "Deneme mesajı gönderildi.")
+            else:
+                print("WhatsApp bağlanamadı. Daha sonra şu komutla bağlayabilirsin:\n   "
+                      + BAGLA_KOMUTU)
+        adim("6/6 Zamanlayıcı")
+        kilit.close()  # zamanlayıcının hemen yapacağı ilk çalışma kilidi alabilsin
+        zamanlayiciyi_kur()
+    except (RuntimeError, OSError, urllib.error.URLError) as e:
+        print(f"\nKurulum tamamlanamadı: {e}\nSorunu giderip komutu yeniden çalıştır; yapılmış "
+              "adımlar atlanır.")
+        return 1
+    print("\nKurulum tamamlandı. Betik şimdi bir kez çalışıp günün ilk kontrolünü yapacak; "
+          f"sonra her gün saat {KONTROL_SAATI:02d}.00'te ilan tahtasına bakacak. Günlük: "
+          f"{KLASOR / 'Gunluk.log'}")
+    return 0
+
 # ---------------------------------------------------------------- akış
 
 
@@ -1359,7 +1920,8 @@ def basvurulari_gonder(durum, ayarlar, simdi):
         durum["basvuru_sayisi"] = gunluk_sayi
         json_yaz(BAGLANTI_VERILENLER, kayit)
         kendine_not_ekle(durum, f'*Otomatik başvuru gönderildi ({saat})*\n'
-                                f'*{k["veren"]}*: {k["baslik"]}')
+                                f'*{k["veren"]}*: {k["baslik"]}\n'
+                                f'Gönderilen mesaj:\n{b["metin"]}')
         kaydet(durum)
         gunluk(f'otomatik başvuru gönderildi: {k["veren"]} ({k["baslik"]})')
         bildirim("Baro ilan tahtası", f'Otomatik başvuru gönderildi: {k["veren"]}')
@@ -1406,6 +1968,9 @@ def main():
     p.add_argument("--terminal", action="store_true",
                    help="--whatsapp-bagla ile: pencere açmadan QR kodunu terminale çiz "
                         "(ekransız Linux'ta kendiliğinden seçilir)")
+    p.add_argument("--kur", action="store_true",
+                   help="kurulumu tek komutla yap: ayarlar, yapay zeka modeli, WhatsApp ve "
+                        "zamanlayıcı (yapılmış adımlar atlanır)")
     # İç kullanım: ilanları modele değerlendirtir; betiğin kendisi tarafından modelin
     # Python'unda başlatılır (ilanlari_analiz_et).
     p.add_argument("--analiz", action="store_true", help=argparse.SUPPRESS)
@@ -1417,7 +1982,7 @@ def main():
     if not (MAC or LINUX):
         print("Bu betik yalnızca macOS ve Linux'ta çalışır.")
         return 1
-    elle = a.simdi or a.whatsapp_bagla or a.whatsapp_dene
+    elle = a.simdi or a.whatsapp_bagla or a.whatsapp_dene or a.kur
 
     # Aynı anda yalnızca bir kopya çalışır (örneğin elle --simdi ile launchd çakışırsa).
     # WhatsApp profilini de aynı anda yalnızca bir Chrome kullanabildiği için bu önemlidir.
@@ -1429,6 +1994,13 @@ def main():
             print("Betik şu an arka planda çalışıyor (büyük ihtimalle ilan tahtasını okuyor ya da "
                   "WhatsApp mesajını gönderiyor). Birkaç dakika sonra yeniden dene.")
         return 0
+
+    if a.kur:
+        try:
+            return kur(kilit)
+        except KeyboardInterrupt:
+            print("\nKurulum durduruldu. Komutu yeniden çalıştırınca yapılmış adımlar atlanır.")
+            return 1
 
     simdi = datetime.now()
     durum = oku_json(DURUM, {"gorulen": {}})
