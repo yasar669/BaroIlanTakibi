@@ -73,9 +73,10 @@ Otomatik başvuru (isteğe bağlı, varsayılan olarak kapalı): Ayarlar.json'da
 betik tarafından WhatsApp'tan gönderilir ("uygunlar": yalnızca modelin uygun ya da belki
 dediği ilanlar). Her numaraya en fazla bir kez, yalnızca hafta içi BASVURU_SAATLERI arasında ve
 her başlatmada en fazla bir tane (yani aralarında en az 15 dakika) mesaj gönderilir; günlük sayı
-sınırı yoktur. Gönderilen her başvuru kullanıcıya kendi sohbetinde bildirilir. Gönderilemeyen başvuru (numara WhatsApp'ta yoksa hemen, başka bir hatada
-BASVURU_DENEME_SINIRI denemeden sonra) bırakılır ve kullanıcıya elle göndermesi için wa.me
-bağlantısıyla bildirilir. basvuru_gonder() yalnızca bu sıradaki numaralara gönderir.
+sınırı yoktur. Gönderilen her başvuru kullanıcıya kendi sohbetinde bildirilir. Gönderilemeyen
+başvuru (numara WhatsApp'ta yoksa hemen, başka bir hatada BASVURU_DENEME_SINIRI denemeden sonra)
+bırakılır ve kullanıcıya elle göndermesi için wa.me bağlantısıyla bildirilir. basvuru_gonder()
+yalnızca bu sıradaki numaralara gönderir.
 
 E-postayla başvuru (24 Aralık 2026'dan beri, isteğe bağlı): Otomatik başvuru açıksa ve
 --eposta-bagla ile bir Gmail adresi bağlandıysa, cep telefonu olmayan ama e-postası olan
@@ -258,18 +259,19 @@ Kişinin kendi hazır mesajı:
 
 Kurallar:
 - Mesajı hazır mesajı temel alarak bu ilana göre yaz. Hazır mesajdaki adları (kişinin adı, okulu, baro ve benzerleri) ve bilgileri aynen koru.
-- Amaç ilanı vereni ikna etmektir: kişi hangi ilan olursa olsun bu büroda çalışmak istiyor. Mesaj istekli, kendinden emin ve içten olsun; ilanda aranan işe değin ve büronun neden bu kişiyle görüşmesi gerektiğini kişinin gerçek bilgileriyle anlat (hukuk öğrencisi olması ve öğrenme isteği gibi).
+- Amaç ilanı vereni ikna etmektir: kişi hangi ilan olursa olsun bu büroda çalışmak istiyor. İkna övgüyle değil içtenlikle olur: okuyan, bunu bir öğrencinin telefonundan kendi eliyle yazdığını hissetmeli. Sade, sıcak ve kısa cümleler kur; ilandaki tek bir somut şeye değin (yapılacak iş, ilçe ya da aranan kişi gibi) ve kişinin bu işi neden istediğini günlük dille söyle.
+- Kişiyi övme ve kalıp özgeçmiş dili kullanma: "sorumluluk bilincim", "hızlı öğrenme kabiliyetim", "öğrenmeye açık yapım", "değer katmak", "katkı sağlamak", "hedefliyorum", "büyük bir heves" gibi sözler yapay durur. "Pozisyon", "bünyenizde", "görev almak", "süreçler", "destekleyici", "bununla birlikte", "doğrultusunda" gibi resmî yazı sözcüklerini de kullanma. Dil şuna benzesin, ama bu cümleleri aynen kopyalama, ilana göre kendi cümleni kur: "Okurken bir yandan da büroda çalışıp işi yerinde öğrenmek istiyorum." "Dosya takibi, evrak, telefonlar, hangisinde ihtiyacınız varsa seve seve yaparım."
 - Mesajda mutlaka açık bir soru olsun: büroda çalışıp çalışamayacağını sor (örneğin "Büronuzda çalışabilir miyim?").
 - "Uygun değilim", "şartları karşılamıyorum", "maalesef" gibi kişiyi baştan eleyen ifadeler kullanma ve özür dileme.
 - İlanın kişiye uygunluğu sana ilanla birlikte verilir:
   * "uygun" ya da "belki uygun" ise ilandaki işe başvurduğunu yaz ve bu işte çalışıp çalışamayacağını sor. Mezuniyetten ve avukatlık stajından söz etme.
-  * "uygun değil" ise (örneğin avukat ya da stajyer avukat aranıyorsa) kişi o unvanla çalışamaz; bunu gizleme ama bir engel gibi de anlatma: kişinin yukarıda yazan durumunu (örneğin hâlâ öğrenci olduğunu) söyle ve aynı büroda dosya takibi, kâtiplik, sekreterlik ya da asistanlık gibi bir görevle yükü hafifletmek için çalışıp çalışamayacağını sor.
+  * "uygun değil" ise (örneğin avukat ya da stajyer avukat aranıyorsa) o unvana başvurma. Kişinin yukarıda yazan durumunu (örneğin öğrenci olduğunu) söylemen yeterlidir; "avukat olarak çalışamam", "staja başlayamıyorum", "henüz mezun olmadığımdan" gibi neyi yapamadığını anlatan cümle kurma. Bunun yerine aynı büroda dosya takibi, kâtiplik ya da asistanlık gibi bir işte yardımcı olmak istediğini anlat ve büroda çalışıp çalışamayacağını sor.
   * İlan deneyim istiyorsa ve kişinin deneyimi yukarıda yazmıyorsa deneyimi varmış gibi yazma; işi hızla öğrenmek istediğini söylemen yeterlidir.
 - Kişi hakkında yalnızca yukarıda yazanları kullan. Kişinin nerede yaşadığını yazma. Tam ya da yarı zamanlı çalışabileceğini, deneyimini, becerilerini, kişilik özelliklerini ve bildiği programları uydurma; ilandaki bir şartı kişi karşılıyormuş gibi yazma.
 - Kişinin bir konuya hâkim, bir işte yetkin ya da deneyimli olduğunu yazma; bunun yerine çalışma ve öğrenme isteğini anlat.
 - Mesaja yalnızca "Merhaba," diye başla. İlanı verenin ya da büronun adını hiç yazma, "Sayın", "Bey" ya da "Hanım" deme; "büronuz" demen yeterlidir. Tamamı büyük harfle yazılmış ilan başlıklarını olağan yazımla yaz (örneğin "KATİP ARANIYOR" yerine "kâtip").
 - Özgeçmişten, CV'den ya da belge göndermekten söz etme.
-- Resmî ve saygılı Türkçe; 3 ile 6 cümle, en fazla 600 karakter. Emoji, bağlantı ve madde işareti kullanma."""
+- Saygılı ama samimi Türkçe, "siz" diliyle; tek paragraf, 4 ya da 5 kısa cümle, en fazla 400 karakter. Emoji, bağlantı ve madde işareti kullanma."""
 
 TURLER = ("Isveren", "Aday", "GiderOrtagi")
 UYGUNLUK_SIRASI = {"uygun": 0, "belki": 1, "uygun_degil": 2}
@@ -303,6 +305,18 @@ def ozel_adlar(sablon):
     return adlar
 
 
+# Kişiyi baştan eleyen ifadeler: başvuru mesajı neyin yapılamadığını değil, ne istendiğini anlatır.
+ELEYEN = re.compile(r"\buygun değilim|\bmaalesef\b|\bkarşıla(?:mıyorum|yamıyorum|mamaktayım)|"
+                    r"\b(?:çalış|başla|yap|ol|başvur)[a-zçğıöşü]*(?:am[ıi]yorum|em[ıi]yorum|amam|emem)\b|"
+                    r"\bmezun (?:olma|değil)[a-zçğıöşü]*", re.IGNORECASE)
+
+
+# Mesajı yapay gösteren kalıp özgeçmiş sözleri.
+KALIP = re.compile(r"\b(?:sorumluluk (?:bilinc|sahibi)|kabiliyet|yeteneğ|yeteneklerim|öğrenmeye (?:açık|hevesli)|"
+                   r"açık yapım|değer kat|katkı (?:sağla|sun)|katkıda bulun|hedefliyor|motivasyon|özveri|disiplinli|"
+                   r"büyük bir (?:heves|istek|öğrenme)|verimli bir şekilde|ekibinize|bünyeniz|görev al(?:mak|abil)|doğrultusunda|destekleyici)[a-zçğıöşü]*", re.IGNORECASE)
+
+
 def mesaj_dogrula(ham, sablon, kaynak):
     """Modelin yazdığı başvuru mesajını denetler; (mesaj, None) ya da (None, neden) döndürür.
     kaynak, mesajın dayanabileceği metindir (hazır mesaj, profil ve ilan): mesajdaki her sayı ve
@@ -326,8 +340,14 @@ def mesaj_dogrula(ham, sablon, kaynak):
         return None, "bağlantı ya da e-posta var"
     if EMOJI.search(m):
         return None, "emoji var"
-    if "?" not in m or re.search(r"\buygun değilim|karşılamıyorum|karşılayamıyorum|\bmaalesef\b", m, re.I):
-        return None, "çalışma isteğini sormuyor ya da kişiyi baştan eliyor"
+    if "?" not in m:
+        return None, "büroda çalışıp çalışamayacağını sormuyor"
+    eleyen = ELEYEN.search(m)
+    if eleyen:
+        return None, f"kişiyi baştan eleyen ifade ({eleyen.group(0)})"
+    kalip = [x for x in dict.fromkeys(KALIP.findall(m)) if x.lower() not in sablon.lower()]
+    if kalip:
+        return None, f"yapay duran kalıp söz var ({', '.join(kalip)}), daha sade ve samimi yazılmalı"
     if re.search(r"\b(Bey|Hanım)\b", m):
         return None, "cinsiyet varsayan hitap var"
     if re.search(r"\bek(te|teki|tedir|li|lidir|imde|imdeki)\b", m, re.IGNORECASE):

@@ -200,7 +200,8 @@ değerlendirtir ve bitince kapatır; model bellekte sürekli durmaz.
 
 Model, cep telefonu ya da e-postası olan her yeni işveren ilanı için hazır mesajınızı o ilana
 göre uyarlar. Amaç ilanı vereni ikna etmektir: mesaj ilanın aradığı işe değinir, sizi
-profilinizdeki bilgilerle anlatır ve büroda çalışıp çalışamayacağınızı açıkça sorar.
+profilinizdeki bilgilerle anlatır ve büroda çalışıp çalışamayacağınızı açıkça sorar. Dili sade
+ve samimidir; "sorumluluk bilincim" gibi kalıp özgeçmiş sözleri kullanılmaz.
 
 - Size uygun ya da belki uygun bir ilanda doğrudan o işe başvurur.
 - Şartlarını karşılamadığınız bir ilanda (örneğin mezuniyet isteyen bir avukat ilanında)
@@ -223,8 +224,9 @@ geçmezse yerine hazır mesajınız olduğu gibi kullanılır:
 - Hazır mesajınızdaki adlardan (adınız, okulunuz, baro gibi) biri eksikse.
 - Profilinizde ya da hazır mesajınızda geçmeyen bir iddia taşıyorsa ("deneyimliyim",
   "çalıştım", "hakimim" gibi).
-- Çalışma isteğini soru olarak sormuyorsa ya da "uygun değilim", "maalesef" gibi sizi baştan
-  eleyen bir ifade içeriyorsa.
+- Çalışma isteğini soru olarak sormuyorsa ya da "uygun değilim", "avukat olarak çalışamam" gibi
+  sizi baştan eleyen bir ifade içeriyorsa.
+- "Sorumluluk bilincim", "değer katmak" gibi yapay duran kalıp sözler içeriyorsa.
 - Bağlantı, e-posta adresi ya da emoji içeriyorsa, "Bey" ya da "Hanım" diye cinsiyet
   varsayarak hitap ediyorsa ya da çok kısa veya çok uzunsa.
 
