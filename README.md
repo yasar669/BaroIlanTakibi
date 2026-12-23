@@ -112,7 +112,8 @@ python3 BaroIlanTakibi.py --kur
    doğrular (`Araclar/uv`).
 4. Modeli (yaklaşık 16 GB) sorarak indirir ve uydurma bir ilanla dener. Örnek
    değerlendirmeyi ve modelin yazdığı örnek başvuru mesajını gösterir.
-5. WhatsApp Web'i bağlamayı ve kendinize bir deneme mesajı göndermeyi önerir.
+5. WhatsApp Web'i bağlamayı ve kendinize bir deneme mesajı göndermeyi, ardından istenirse
+   Gmail'i bağlamayı önerir.
 6. Zamanlayıcıyı kurar: macOS'ta launchd, Linux'ta systemd kullanıcı zamanlayıcısı. Betik
    hemen bir kez çalışıp günün ilk kontrolünü yapar.
 
@@ -245,7 +246,37 @@ ilanı verenlere hiçbir mesaj göndermez ve yalnızca dokunarak açacağınız 
   değişmez.
 
 Gönderim durumu `BaglantiVerilenler.json`'da, her numaranın kaydındaki `basvuru` alanında
-tutulur (`bekliyor`, `gonderildi`, `birakildi`, `iptal`).
+tutulur (`bekliyor`, `gonderildi`, `birakildi`, `iptal`; e-postada ayrıca `belirsiz`).
+
+## E-postayla başvuru
+
+Otomatik başvuru açıkken cep telefonu olmayan ama e-postası olan ilanlara başvurunun Gmail
+adresinizden gönderilmesi için Gmail'i bir kez bağlayın:
+
+```sh
+python3 BaroIlanTakibi.py --eposta-bagla
+```
+
+Komut adresinizi, gönderen olarak görünecek adı, isterseniz özgeçmişinizin PDF'ini ve Google'ın
+16 harflik uygulama şifresini sorar. Hesabınızın parolasını yazmayın. Uygulama şifresi için
+hesapta 2 Adımlı Doğrulama açık olmalıdır; şifre
+[myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) sayfasında
+oluşturulur. Komut yalnızca size bir deneme e-postası gönderir ve ancak o giderse ayarı kaydeder.
+
+- Cep telefonu olan ilana yalnızca WhatsApp'tan yazılır. Numara WhatsApp'ta kayıtlı değilse ve
+  ilanda e-posta da varsa başvuru e-postayla gönderilir.
+- Saatler, günde en fazla 5 başvuru sınırı ve "her adrese bir kez" kuralı WhatsApp ile ortaktır.
+- Özgeçmiş, betiğin klasörüne `Ozgecmis.pdf` olarak kopyalanır ve her başvuruya eklenir;
+  mesajdaki özgeçmiş cümlesi "Özgeçmişimi ekte bulabilirsiniz." olur. Eklemekten vazgeçmek için
+  dosyayı silin.
+- Uygulama şifresi `Ayarlar.json`'a yazılmaz: macOS'ta Anahtar Zinciri'nde, Linux'ta yalnızca
+  sizin okuyabildiğiniz `EpostaSifresi` dosyasında durur.
+- Gmail girişi reddedilirse ya da ağ yoksa başvuru sırada bekler. Bağlantı tam gönderim sırasında
+  koparsa e-posta iki kez gitmesin diye yeniden denenmez ve size bildirilir.
+- Gmail'in e-postayı kabul etmesi, alıcıya ulaştığını kesinleştirmez: adres yanlışsa hata
+  bildirimi Gmail gelen kutunuza düşer.
+
+Bu özellik 24 Aralık 2026'da taklit bir posta sunucusuyla denendi.
 
 ## WhatsApp Web'i bağlama
 
@@ -265,7 +296,7 @@ kendiliğinden biter.
 
 ## Ayarlar
 
-`Ayarlar.json` beş anahtar içerir. `yapay_zeka` dışındakiler isteğe bağlıdır.
+`Ayarlar.json` altı anahtar içerebilir. `yapay_zeka` dışındakiler isteğe bağlıdır.
 
 | Anahtar | Açıklama |
 | --- | --- |
@@ -273,6 +304,7 @@ kendiliğinden biter.
 | `kayit_dosyasi` | Yeni işveren ilanlarının ekleneceği Markdown dosyasının tam yolu. Dosya yoksa oluşturulur. Boş bırakılırsa kayıt tutulmaz. |
 | `hazir_mesaj` | İlanı verene gönderilecek hazır mesajın metni; `{ilan_basligi}` ilanın başlığıyla değiştirilir. Model bu metni her ilana göre uyarlar; adınızı ve okulunuzu bu metne yazın. Boş bırakılırsa hazır mesaj eklenmez. Metin kişisel bilgi içerebileceği için betikte değil bu dosyada durur. |
 | `otomatik_basvuru` | `"kapali"` (varsayılan), `"uygunlar"` ya da `"hepsi"`. Açıksa hazır mesaj ilanı verene betik tarafından gönderilir; ayrıntılar "Otomatik başvuru" bölümünde. `hazir_mesaj` ve `whatsapp_numara` da verilmiş olmalıdır. |
+| `eposta` | Cep telefonu olmayan ilanlara başvuruların gönderileceği Gmail adresi (`gonderen`) ve görünen ad (`ad`). `--eposta-bagla` komutu yazar; e-postayla başvuruyu kapatmak için silin. |
 | `yapay_zeka` | İlanları değerlendiren model. `model`: Hugging Face'teki MLX modelinin adı. `surum`: modelin sabitlenen sürümü (commit kimliği). `profil`: ilanların kimin için değerlendirildiğini anlatan metin (okul, sınıf, mezuniyet durumu, yaşadığı yer, yapabileceği işler); uygunluk kararı buna göre verilir. `python`: modelin Python'u, verilmezse betiğin klasöründeki `ModelOrtami/bin/python`. `kisisel_mesaj`: `false` ise hazır mesaj her ilana göre uyarlanmaz, olduğu gibi kullanılır (varsayılan `true`). |
 
 ## Komutlar
@@ -285,6 +317,7 @@ kendiliğinden biter.
 | `python3 BaroIlanTakibi.py --whatsapp-bagla` | WhatsApp Web'i QR koduyla bağlar |
 | `python3 BaroIlanTakibi.py --whatsapp-bagla --terminal` | Pencere açmadan QR kodunu terminale çizer |
 | `python3 BaroIlanTakibi.py --whatsapp-dene` | Kendinize kısa bir deneme mesajı gönderir |
+| `python3 BaroIlanTakibi.py --eposta-bagla` | Cep telefonu olmayan ilanlara e-postayla başvurmak için Gmail'i bağlar |
 
 Aynı anda betiğin yalnızca bir kopyası çalışır. Elle çalıştırdığınız sırada zamanlayıcı da
 başlatırsa zamanlayıcının başlattığı kopya hiçbir şey yapmadan çıkar.
@@ -320,6 +353,8 @@ Zamanlayıcıyla çalışırken betiğin çıktısı `Gunluk.log` dosyasına yaz
 | `WhatsAppProfili/` | WhatsApp Web oturumu (Chrome profili) |
 | `Gunluk.log` | Çalışma günlüğü |
 | `SonMesaj.txt` | Son oluşturulan mesajın metni |
+| `Ozgecmis.pdf` | Başvuru e-postalarına eklenen özgeçmiş (isteğe bağlı) |
+| `EpostaSifresi` | Yalnızca Linux'ta: Gmail uygulama şifresi |
 | `BaglantiVerilenler.json` | Hazır mesaj verilen cep telefonları ve e-postalar; aynı kişiye ikinci kez hazır mesaj verilmemesi için. Otomatik başvuruların durumu da burada tutulur. |
 | `Kilit` | Aynı anda tek kopya çalışması için kullanılan boş dosya |
 

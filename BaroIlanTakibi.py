@@ -75,6 +75,16 @@ bildirilir. Gönderilemeyen başvuru (numara WhatsApp'ta yoksa hemen, başka bir
 BASVURU_DENEME_SINIRI denemeden sonra) bırakılır ve kullanıcıya elle göndermesi için wa.me
 bağlantısıyla bildirilir. basvuru_gonder() yalnızca bu sıradaki numaralara gönderir.
 
+E-postayla başvuru (24 Aralık 2026'dan beri, isteğe bağlı): Otomatik başvuru açıksa ve
+--eposta-bagla ile bir Gmail adresi bağlandıysa, cep telefonu olmayan ama e-postası olan
+işveren ilanlarına başvuru o adresten e-postayla gönderilir. Cep telefonu varsa yalnızca
+WhatsApp kullanılır; numara WhatsApp'ta kayıtlı değilse ve ilanda e-posta da varsa başvuru
+e-postaya çevrilir. Saatler, günlük sınır ve "her adrese bir kez" kuralı WhatsApp ile ortaktır.
+Gmail'e hesabın parolasıyla değil, Google'ın verdiği uygulama şifresiyle girilir; şifre
+macOS'ta Anahtar Zinciri'nde, Linux'ta yalnızca kullanıcının okuyabildiği EpostaSifresi
+dosyasında durur. Klasörde Ozgecmis.pdf varsa e-postaya eklenir. Bağlantı gönderim sırasında
+koparsa aynı e-posta iki kez gitmesin diye yeniden denenmez, durum kullanıcıya bildirilir.
+
 Zamanlama (16 Aralık 2026'da yeniden düzenlendi): macOS'ta launchd, Linux'ta systemd
 zamanlayıcısı bu betiği saat 05.00'te, açılışta ve ayrıca her 15 dakikada bir başlatır.
 Her başlatmada betik yalnızca yapılacak bir iş olup olmadığına bakar; yoksa bir saniyeden
@@ -92,10 +102,12 @@ Elle çalıştırma:            python3 BaroIlanTakibi.py --simdi
 WhatsApp Web'i bağlama:     python3 BaroIlanTakibi.py --whatsapp-bagla
 QR kodunu terminale çizme:  python3 BaroIlanTakibi.py --whatsapp-bagla --terminal
 Kendine deneme mesajı:      python3 BaroIlanTakibi.py --whatsapp-dene
+Gmail'i bağlama:            python3 BaroIlanTakibi.py --eposta-bagla
 Kurulum:                    python3 BaroIlanTakibi.py --kur
 """
 import argparse
 import fcntl
+import getpass
 import hashlib
 import html
 import io
@@ -107,6 +119,8 @@ import re
 import select
 import shutil
 import signal
+import smtplib
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -116,6 +130,8 @@ import traceback
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
+from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
 from urllib.parse import quote
 
@@ -142,6 +158,15 @@ OTURUM_YOK = "WhatsApp Web oturumu açık değil (QR kodu bir kez telefonla okut
 GITMEDI = "Enter'a basıldı ama mesaj gitmedi, WhatsApp Web'in yazı kutusunda duruyor"
 NUMARA_YOK = "numara WhatsApp'ta kayıtlı değil"
 
+EPOSTA_SUNUCUSU = ("smtp.gmail.com", 465)
+EPOSTA_ANAHTARI = "BaroIlanTakibi-eposta"  # uygulama şifresinin Anahtar Zinciri'ndeki adı
+EPOSTA_BEKLEME_DK = 60       # Gmail girişi reddedilirse bu kadar dakikada bir denenir
+OZGECMIS_EN_BUYUK_MB = 10
+EPOSTA_GIRIS_YOK = "Gmail girişi yapılamadı (uygulama şifresi yok ya da geçersiz)"
+EPOSTA_AG_YOK = "Gmail sunucusuna bağlanılamadı"
+EPOSTA_ADRES_YOK = "alıcının adresi reddedildi"
+EPOSTA_BELIRSIZ = "bağlantı gönderim sırasında koptu; e-postanın gidip gitmediği belli değil"
+
 KLASOR = Path(__file__).resolve().parent
 DURUM = KLASOR / "Durum.json"
 AYARLAR = KLASOR / "Ayarlar.json"
@@ -150,6 +175,9 @@ KILIT = KLASOR / "Kilit"
 BAGLANTI_VERILENLER = KLASOR / "BaglantiVerilenler.json"  # hazır mesaj verilen iletişimler
 WHATSAPP_PROFILI = KLASOR / "WhatsAppProfili"  # yalnızca WhatsApp Web oturumu için ayrı profil
 BAGLA_KOMUTU = f'python3 "{Path(__file__).resolve()}" --whatsapp-bagla'
+OZGECMIS = KLASOR / "Ozgecmis.pdf"            # varsa başvuru e-postalarına eklenir
+EPOSTA_SIFRE_DOSYASI = KLASOR / "EpostaSifresi"  # yalnızca Linux'ta kullanılır
+EPOSTA_BAGLA_KOMUTU = f'python3 "{Path(__file__).resolve()}" --eposta-bagla'
 MODEL_PYTHON = KLASOR / "ModelOrtami" / "bin" / "python"  # yapay_zeka.python verilmezse
 MODEL_YUKLEME_SN = 600   # modelin yüklenip ilk yanıtı vermesi için en fazla
 ILAN_ANALIZ_SN = 300     # bir ilanın değerlendirilmesi için en fazla (genellikle 1 dakika)
@@ -278,6 +306,8 @@ def mesaj_dogrula(ham, sablon, kaynak):
         return None, "emoji var"
     if re.search(r"\b(Bey|Hanım)\b", m):
         return None, "cinsiyet varsayan hitap var"
+    if re.search(r"\bek(te|teki|tedir|li|lidir|imde|imdeki)\b", m, re.IGNORECASE):
+        return None, "olmayan bir ekten söz ediyor"  # ek varsa eposta_metni() yazar
     sayi = next((s for s in re.findall(r"\d+", m) if s not in kaynak), None)
     if sayi:
         return None, f"kaynakta olmayan sayı ({sayi})"
@@ -598,7 +628,8 @@ def iletisim_bul(ilan):
     for metin in (ilan.get("eposta"), ilan.get("detay")):
         m = EPOSTA.search(metin or "")
         if m:
-            eposta = m.group(0).lower()
+            # Büyük harfle yazılmış adreslerdeki "İ" ve yanlış yazılmış "ı" adreste "i"dir.
+            eposta = m.group(0).replace("İ", "i").lower().replace("ı", "i")
             break
     return cep, eposta
 
@@ -631,10 +662,17 @@ def basvuru_kapsaminda_mi(ilan, kapsam):
     return kapsam == "uygunlar" and uygunluk_sirasi(ilan) <= UYGUNLUK_SIRASI["belki"]
 
 
-def hazir_mesaj_satirlari(ilan, sablon, kayit, kapsam, simdi):
+def eposta_gecerli_mi(adres):
+    # Otomatik gönderim için adres sade ve eksiksiz olmalıdır; değilse kullanıcı elle gönderir.
+    return bool(re.fullmatch(r"[a-z0-9._%+\-]+@[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.[a-z]{2,}",
+                             adres or ""))
+
+
+def hazir_mesaj_satirlari(ilan, sablon, kayit, kapsam, eposta_acik, simdi):
     """İlanın altına konacak hazır mesaj satırlarını döndürür ve hazır mesaj verilen cep
     telefonunu ve e-postayı kayda ekler. Otomatik başvuru açıksa (kapsam) ve ilan kapsamdaysa
-    cep telefonunun kaydına gönderilecek başvuru da eklenir. Kaydı diske main() yazar."""
+    cep telefonunun, cep telefonu yoksa ve Gmail bağlıysa (eposta_acik) e-postanın kaydına
+    gönderilecek başvuru da eklenir. Kaydı diske main() yazar."""
     cep, eposta = iletisim_bul(ilan)
     hedefler = [(tur, deger) for tur, deger in (("telefon", cep), ("eposta", eposta)) if deger]
     if not hedefler:
@@ -651,13 +689,16 @@ def hazir_mesaj_satirlari(ilan, sablon, kayit, kapsam, simdi):
     # Yapay zekanın bu ilan için yazdığı mesaj; yoksa (yazılmadıysa ya da denetimden geçmediyse)
     # hazır mesaj olduğu gibi.
     metin = (ilan.get("analiz") or {}).get("mesaj") or hazir_metin(sablon, ilan)
-    if cep and basvuru_kapsaminda_mi(ilan, kapsam):
-        b = kayit["telefon"][cep].setdefault("basvuru", {"durum": "bekliyor", "deneme": 0,
-                                                        "metin": metin})
+    if (cep or (eposta_acik and eposta_gecerli_mi(eposta))) and basvuru_kapsaminda_mi(ilan, kapsam):
+        tur, deger = ("telefon", cep) if cep else ("eposta", eposta)
+        b = kayit[tur][deger].setdefault("basvuru", {"durum": "bekliyor", "deneme": 0,
+                                                     "metin": metin})
         if b["durum"] == "bekliyor":
             bas, son = BASVURU_SAATLERI
+            nereye = ("bu numaraya WhatsApp'tan" if cep
+                      else f"e-postayla {eposta} adresine (cep telefonu yok)")
             return [f"Otomatik başvuru: hazır mesaj hafta içi {bas:02d}.00-{son:02d}.00 arasında "
-                    "bu numaraya WhatsApp'tan gönderilecek; gönderilince haber verilecek."]
+                    f"{nereye} gönderilecek; gönderilince haber verilecek."]
         if b["durum"] == "gonderildi":
             return [f'Otomatik başvuru gönderildi ({b.get("zaman", "")}).']
         # Bırakılan ya da iptal edilen başvuru: bağlantı elle gönderim için verilir.
@@ -674,8 +715,8 @@ def uygunluk_sirasi(ilan):
 
 
 def mesaj_olustur(liste, eksik, kacirma, simdi, hazir=None):
-    # hazir verilirse (hazır metin, bağlantı kaydı, otomatik başvuru kapsamı) her ilanın
-    # altına hazır mesaj eklenir.
+    # hazir verilirse (hazır metin, bağlantı kaydı, otomatik başvuru kapsamı, Gmail'in bağlı
+    # olup olmadığı) her ilanın altına hazır mesaj eklenir.
     # eksik: yapay zekanın değerlendiremediği yeni ilan sayısı.
     satirlar = [f"*Konya Barosu ilan tahtası, {simdi:%d.%m.%Y}*"]
     if not liste:
@@ -1159,6 +1200,173 @@ def basvuru_gonder(cep, metin):
         return "gönderim durduruldu: numara gönderilmeyi bekleyen bir başvuruya ait değil"
     # İlanı verenin sohbeti okunmadı olarak işaretlenmez; o işaret yalnızca kendi sohbet içindir.
     return whatsapp_web_gonder(cep, metin, okunmadi=False)
+
+
+# ---------------------------------------------------------------- e-posta
+
+
+def eposta_ayari(ayarlar):
+    # --eposta-bagla ile bağlanan Gmail adresi; bağlı değilse None.
+    e = ayarlar.get("eposta")
+    return e if isinstance(e, dict) and eposta_gecerli_mi(e.get("gonderen")) else None
+
+
+def eposta_sifresi_oku(adres):
+    if MAC:
+        r = subprocess.run(["/usr/bin/security", "find-generic-password", "-a", adres, "-s",
+                            EPOSTA_ANAHTARI, "-w"], capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    try:
+        return EPOSTA_SIFRE_DOSYASI.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def eposta_sifresi_yaz(adres, sifre):
+    if MAC:
+        # Şifre komut satırında görünmesin diye security'ye standart girdiden verilir.
+        komut = f'add-generic-password -U -a "{adres}" -s "{EPOSTA_ANAHTARI}" -w "{sifre}"\n'
+        subprocess.run(["/usr/bin/security", "-i"], input=komut, capture_output=True, text=True)
+        if eposta_sifresi_oku(adres) != sifre:
+            raise RuntimeError("uygulama şifresi Anahtar Zinciri'ne yazılamadı")
+        return
+    gecici = EPOSTA_SIFRE_DOSYASI.with_name("EpostaSifresi.yeni")
+    gecici.unlink(missing_ok=True)
+    with os.fdopen(os.open(gecici, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        f.write(sifre)
+    os.replace(gecici, EPOSTA_SIFRE_DOSYASI)
+
+
+def eposta_metni(metin, ek_var):
+    # Özgeçmiş ekliyse "özgeçmişimi iletebilirim" cümlesinin yerine ekte olduğu yazılır.
+    if not ek_var:
+        return metin
+    cumle = "Özgeçmişimi ekte bulabilirsiniz."
+    yeni, sayi = re.subn(r"[^.!?\n]*\b[Öö]zgeçmiş[^.!?\n]*[.!?]", " " + cumle, metin, count=1)
+    return re.sub(r"(^|\n) ", r"\1", yeni) if sayi else metin.rstrip() + "\n\n" + cumle
+
+
+def eposta_yolla(ayar, sifre, alici, konu, metin, ek=None):
+    """E-postayı Gmail'in SMTP sunucusundan gönderir. Sunucu kabul ettiyse None, değilse
+    nedenini döndürür. Doğrudan çağrılmaz: eposta_basvuru_gonder() ve eposta_bagla() alıcıyı
+    denetledikten sonra çağırır."""
+    m = EmailMessage()
+    m["From"] = formataddr((ayar.get("ad") or "", ayar["gonderen"]))
+    m["To"] = alici
+    m["Subject"] = re.sub(r"\s+", " ", konu).strip()[:150]
+    m["Date"] = formatdate(localtime=True)
+    m["Message-ID"] = make_msgid(domain=ayar["gonderen"].split("@")[1])
+    m.set_content(metin)
+    if ek:
+        m.add_attachment(ek, maintype="application", subtype="pdf", filename="Ozgecmis.pdf")
+    s = None
+    try:
+        try:
+            s = smtplib.SMTP_SSL(*EPOSTA_SUNUCUSU, timeout=60, context=ssl.create_default_context())
+            s.login(ayar["gonderen"], sifre)
+        except smtplib.SMTPAuthenticationError as e:
+            # 5xx kesin ret, 4xx Gmail'in geçici reddidir.
+            return EPOSTA_GIRIS_YOK if e.smtp_code >= 500 else f"{EPOSTA_AG_YOK} ({e.smtp_code})"
+        except (smtplib.SMTPException, OSError) as e:
+            return f"{EPOSTA_AG_YOK} ({e})"
+        try:
+            s.send_message(m)
+        except smtplib.SMTPRecipientsRefused as e:
+            kod = next(iter(e.recipients.values()))[0]
+            return EPOSTA_ADRES_YOK if kod >= 500 else f"alıcının sunucusu şu an kabul etmiyor ({kod})"
+        except smtplib.SMTPResponseException as e:
+            return f"Gmail e-postayı kabul etmedi ({e.smtp_code})"
+        except (smtplib.SMTPException, OSError):
+            return EPOSTA_BELIRSIZ
+        return None
+    finally:
+        if s is not None:
+            s.close()
+
+
+def eposta_basvuru_gonder(adres, metin, baslik):
+    """Otomatik başvuruyu ilanı verene e-postayla gönderir. Yalnızca otomatik_basvuru açıkken
+    ve adres BaglantiVerilenler.json'da gönderilmeyi bekleyen bir başvuruya aitse gönderir.
+    (gönderilen metin, None) ya da (None, neden) döndürür."""
+    ayarlar = oku_json(AYARLAR, {})
+    if ayarlar.get("otomatik_basvuru") not in BASVURU_KAPSAMLARI:
+        return None, "gönderim durduruldu: otomatik başvuru Ayarlar.json'da kapalı"
+    b = baglanti_kaydi_oku()["eposta"].get(adres, {}).get("basvuru") or {}
+    if not eposta_gecerli_mi(adres) or b.get("durum") != "bekliyor" or b.get("metin") != metin:
+        return None, "gönderim durduruldu: adres gönderilmeyi bekleyen bir başvuruya ait değil"
+    ayar = eposta_ayari(ayarlar)
+    sifre = eposta_sifresi_oku(ayar["gonderen"]) if ayar else ""
+    if not sifre:
+        return None, EPOSTA_GIRIS_YOK
+    try:
+        ek = OZGECMIS.read_bytes() if OZGECMIS.exists() else None
+    except OSError as e:
+        return None, f"özgeçmiş okunamadı ({e})"
+    govde = eposta_metni(metin, bool(ek))
+    hata = eposta_yolla(ayar, sifre, adres, f"İş başvurusu: {baslik}", govde, ek)
+    return (None, hata) if hata else (govde + ("\n(Ek: özgeçmiş)" if ek else ""), None)
+
+
+def ozgecmis_al(yol):
+    # Özgeçmiş betiğin klasörüne kopyalanır: macOS arka planda Masaüstü ve Belgeler'i okutmaz.
+    kaynak = Path(yol.strip().strip("'\"").replace("\\ ", " ")).expanduser()
+    veri = kaynak.read_bytes()
+    if not veri.startswith(b"%PDF"):
+        raise ValueError("dosya PDF değil")
+    if len(veri) > OZGECMIS_EN_BUYUK_MB * 2 ** 20:
+        raise ValueError(f"dosya {OZGECMIS_EN_BUYUK_MB} MB'den büyük")
+    OZGECMIS.write_bytes(veri)
+
+
+def eposta_bagla(ayarlar):
+    """Gmail adresini bağlar: uygulama şifresini sorar, kullanıcının kendisine bir deneme
+    e-postası göndererek dener ve ancak başarılıysa kaydeder. Başarılıysa True döner."""
+    onceki = ayarlar.get("eposta") if isinstance(ayarlar.get("eposta"), dict) else {}
+    print("Cep telefonu olmayan ilanlara başvurular bu Gmail adresinden e-postayla gönderilecek.\n"
+          "Bunun için hesabın parolası değil, Google'ın verdiği 16 harflik uygulama şifresi gerekir:\n"
+          "   1. Hesapta 2 Adımlı Doğrulama açık olmalı: https://myaccount.google.com/security\n"
+          "   2. Şifreyi oluştur: https://myaccount.google.com/apppasswords\n")
+    var = onceki.get("gonderen", "")
+    adres = sor("Gmail adresin" + (f" [{var}]" if var else "") + ": ", var).lower()
+    if not eposta_gecerli_mi(adres):
+        print("Adres anlaşılamadı; komutu yeniden çalıştır.")
+        return False
+    var = onceki.get("ad", "")
+    ad = sor("E-postada gönderen olarak görünecek ad soyad" + (f" [{var}]" if var else "") + ": ", var)
+    if OZGECMIS.exists():
+        print("Özgeçmiş zaten var (Ozgecmis.pdf), e-postalara eklenecek.")
+    yol = sor("Özgeçmişinin PDF'i (dosyayı bu pencereye sürükle; "
+              + ("değiştirmeyeceksen" if OZGECMIS.exists() else "eklemeyeceksen") + " boş bırak): ")
+    if yol:
+        try:
+            ozgecmis_al(yol)
+        except (OSError, ValueError) as e:
+            print(f"Özgeçmiş alınamadı: {e}. Komutu yeniden çalıştır.")
+            return False
+    sifre = re.sub(r"\s", "", getpass.getpass("Uygulama şifresi (yazarken görünmez): ")).lower()
+    if not re.fullmatch(r"[a-z]{16}", sifre):
+        print("Uygulama şifresi 16 harften oluşur; hesabın kendi parolasını yazma. "
+              "Hiçbir şey kaydedilmedi.")
+        return False
+    ayar = {"gonderen": adres, "ad": ad}
+    ek = OZGECMIS.read_bytes() if OZGECMIS.exists() else None
+    print("Kendine bir deneme e-postası gönderiliyor...", flush=True)
+    hata = eposta_yolla(ayar, sifre, adres, "Baro ilan takibi: deneme e-postası",
+                        "Bu e-posta, başvuruların bu adresten gönderilebildiğini doğrulamak için "
+                        "yalnızca sana gönderildi." + (" Özgeçmişin ekte." if ek else ""), ek)
+    if hata:
+        print(f"Olmadı: {hata}. Şifre kaydedilmedi.")
+        return False
+    eposta_sifresi_yaz(adres, sifre)
+    ayarlar["eposta"] = ayar
+    json_yaz(AYARLAR, ayarlar)
+    print(f"Gmail bağlandı. Deneme e-postası {adres} adresinin gelen kutusunda.")
+    if ayarlar.get("otomatik_basvuru") not in BASVURU_KAPSAMLARI:
+        print("Otomatik başvuru şu an kapalı; Ayarlar.json'da otomatik_basvuru açılmadan "
+              "e-posta gönderilmez.")
+    return True
+
+# ---------------------------------------------------------------- WhatsApp Web ile gönderim
 
 
 def whatsapp_web_gonder(numara, metin, okunmadi):
@@ -1762,6 +1970,11 @@ def kur(kilit):
             else:
                 print("WhatsApp bağlanamadı. Daha sonra şu komutla bağlayabilirsin:\n   "
                       + BAGLA_KOMUTU)
+        if not eposta_ayari(ayarlar) and evet_mi(
+                "Cep telefonu olmayan ilanlara e-postayla başvurmak için Gmail bağlansın mı? "
+                "(otomatik başvuruyu açacaksan gerekir)", False):
+            if not eposta_bagla(ayarlar):
+                print("Daha sonra şu komutla bağlayabilirsin:\n   " + EPOSTA_BAGLA_KOMUTU)
         adim("6/6 Zamanlayıcı")
         kilit.close()  # zamanlayıcının hemen yapacağı ilk çalışma kilidi alabilsin
         zamanlayiciyi_kur()
@@ -1874,24 +2087,42 @@ def kendine_not_ekle(durum, metin):
         durum["whatsapp_bekleyen"] = {"metin": metin, "anahtarlar": []}
 
 
+def elle_gonderim(tur, deger, metin):
+    # Betiğin gönderemediği başvuruyu kullanıcının elle göndermesi için gereken bilgi.
+    if tur == "telefon":
+        return f"Elle göndermek için dokun: {wa_baglantisi(deger, metin)}"
+    return f"E-postayla elle gönder: {deger}\n{metin}"
+
+
+def eposta_sorununu_bildir(durum, hata, simdi):
+    # Sırada bekleyen e-posta varken Gmail'e girilemiyorsa günde bir kez haber verilir.
+    if gunde_bir_kez(durum, "son_eposta_hatasi", simdi):
+        gunluk(f"başvuru e-postası gönderilemedi: {hata}; başvuru sırada bekliyor")
+        if hata == EPOSTA_GIRIS_YOK:
+            bildirim("Baro ilan tahtası", f"Başvuru e-postası gönderilemedi: {hata}.")
+            kendine_not_ekle(durum, f"*Başvuru e-postası gönderilemedi*: {hata}. Yeniden bağlamak "
+                                    f"için Terminal'de çalıştır: {EPOSTA_BAGLA_KOMUTU}\n"
+                                    "Başvuru sırada bekliyor.")
+    kaydet(durum)
+
+
 def basvurulari_gonder(durum, ayarlar, simdi):
-    """Sırada bekleyen otomatik başvurulardan en eskisini gönderir (her başlatmada en fazla bir
-    tane). Yalnızca otomatik başvuru açıksa, hafta içi BASVURU_SAATLERI arasında ve günlük sınır
-    dolmamışsa çalışır. Otomatik başvuru kapatılmışsa sırada bekleyenler iptal edilir ve
-    kullanıcıya elle göndermesi için bağlantılarıyla bildirilir."""
+    """Sırada bekleyen otomatik başvurulardan en eskisini WhatsApp'tan ya da e-postayla gönderir
+    (her başlatmada en fazla bir tane). Yalnızca otomatik başvuru açıksa, hafta içi
+    BASVURU_SAATLERI arasında ve günlük sınır dolmamışsa çalışır. Otomatik başvuru kapatılmışsa
+    sırada bekleyenler iptal edilir ve kullanıcıya elle göndermesi için bildirilir."""
     kayit = baglanti_kaydi_oku()
-    sira = sorted(((cep, k) for cep, k in kayit["telefon"].items()
+    sira = sorted(((tur, deger, k) for tur in ("telefon", "eposta") for deger, k in kayit[tur].items()
                    if (k.get("basvuru") or {}).get("durum") == "bekliyor"),
-                  key=lambda x: x[1]["tarih"][6:] + x[1]["tarih"][3:5] + x[1]["tarih"][:2])
+                  key=lambda x: x[2]["tarih"][6:] + x[2]["tarih"][3:5] + x[2]["tarih"][:2])
     if not sira:
         return
     if ayarlar.get("otomatik_basvuru") not in BASVURU_KAPSAMLARI:
-        satirlar = ["*Otomatik başvuru kapatıldığı için şu başvurular gönderilmedi*",
-                    "Elle göndermek için bağlantıya dokun:"]
-        for cep, k in sira:
+        satirlar = ["*Otomatik başvuru kapatıldığı için şu başvurular gönderilmedi*"]
+        for tur, deger, k in sira:
             k["basvuru"]["durum"] = "iptal"
             satirlar += ["", f'*{k["veren"]}*: {k["baslik"]}',
-                         wa_baglantisi(cep, k["basvuru"]["metin"])]
+                         elle_gonderim(tur, deger, k["basvuru"]["metin"])]
         json_yaz(BAGLANTI_VERILENLER, kayit)
         kendine_not_ekle(durum, "\n".join(satirlar))
         kaydet(durum)
@@ -1907,39 +2138,86 @@ def basvurulari_gonder(durum, ayarlar, simdi):
         gunluk_sayi = {"tarih": bugun, "sayi": 0}
     if gunluk_sayi["sayi"] >= GUNLUK_BASVURU_SINIRI:
         return
-    beklet = durum.get("whatsapp_beklet")  # WhatsApp Web oturumu yokken boşuna denenmez
-    if beklet and simdi < datetime.fromisoformat(beklet):
-        return
-    cep, k = sira[0]
+    # WhatsApp ya da Gmail oturumu yoksa o yolun başvuruları bekler, öteki yolunkiler gider.
+    kapali = {tur for tur, anahtar in (("telefon", "whatsapp_beklet"), ("eposta", "eposta_beklet"))
+              if durum.get(anahtar) and simdi < datetime.fromisoformat(durum[anahtar])}
+    onceki_not = (durum.get("whatsapp_bekleyen") or {}).get("metin")
+    for tur, deger, k in sira:
+        if tur in kapali:
+            continue
+        b = k["basvuru"]
+        if tur == "telefon":
+            hata = basvuru_gonder(deger, b["metin"])
+            giden = b["metin"]
+            if hata == OTURUM_YOK:
+                kapali.add(tur)  # başvuru sırada kalır; oturum bekleyen_whatsapp() ile bildirilir
+                continue
+        else:
+            giden, hata = eposta_basvuru_gonder(deger, b["metin"], k["baslik"])
+            if hata and hata.startswith((EPOSTA_GIRIS_YOK, EPOSTA_AG_YOK)):
+                kapali.add(tur)  # hiçbir şey gönderilmedi; başvuru deneme sayılmadan bekler
+                if hata == EPOSTA_GIRIS_YOK:
+                    sonraki = datetime.now() + timedelta(minutes=EPOSTA_BEKLEME_DK)
+                    durum["eposta_beklet"] = sonraki.isoformat(timespec="seconds")
+                eposta_sorununu_bildir(durum, hata, simdi)
+                continue
+        basvuru_sonucunu_isle(durum, kayit, gunluk_sayi, tur, deger, k, giden, hata)
+        break
+    if (durum.get("whatsapp_bekleyen") or {}).get("metin") != onceki_not:
+        bekleyen_whatsapp(durum, ayarlar, simdi)  # yeni eklenen not hemen gönderilir
+
+
+def basvuru_sonucunu_isle(durum, kayit, gunluk_sayi, tur, deger, k, giden, hata):
     b = k["basvuru"]
-    hata = basvuru_gonder(cep, b["metin"])
     saat = f"{datetime.now():%d.%m.%Y %H:%M}"
+    yol = "WhatsApp" if tur == "telefon" else f"e-posta, {deger}"
+    ilan = f'*{k["veren"]}*: {k["baslik"]}'
     if hata is None:
         b.update(durum="gonderildi", zaman=saat)
         gunluk_sayi["sayi"] += 1
         durum["basvuru_sayisi"] = gunluk_sayi
+        if tur == "eposta":
+            durum.pop("eposta_beklet", None)
+            durum.pop("son_eposta_hatasi", None)
         json_yaz(BAGLANTI_VERILENLER, kayit)
-        kendine_not_ekle(durum, f'*Otomatik başvuru gönderildi ({saat})*\n'
-                                f'*{k["veren"]}*: {k["baslik"]}\n'
-                                f'Gönderilen mesaj:\n{b["metin"]}')
+        kendine_not_ekle(durum, f"*Otomatik başvuru gönderildi ({saat}, {yol})*\n{ilan}\n"
+                                f"Gönderilen mesaj:\n{giden}")
         kaydet(durum)
-        gunluk(f'otomatik başvuru gönderildi: {k["veren"]} ({k["baslik"]})')
+        gunluk(f'otomatik başvuru gönderildi ({yol}): {k["veren"]} ({k["baslik"]})')
         bildirim("Baro ilan tahtası", f'Otomatik başvuru gönderildi: {k["veren"]}')
-        bekleyen_whatsapp(durum, ayarlar, simdi)
         return
-    if hata == OTURUM_YOK:
-        return  # başvuru sırada kalır; oturum bekleyen_whatsapp() ile bildirilir
     b["deneme"] = b.get("deneme", 0) + 1
     b["son_hata"] = hata
-    if hata.startswith(NUMARA_YOK) or b["deneme"] >= BASVURU_DENEME_SINIRI:
-        b["durum"] = "birakildi"
+    if hata == EPOSTA_BELIRSIZ:
+        # Yeniden denenmez, yoksa aynı e-posta iki kez gidebilir.
+        b.update(durum="belirsiz", zaman=saat)
+        gunluk_sayi["sayi"] += 1
+        durum["basvuru_sayisi"] = gunluk_sayi
         json_yaz(BAGLANTI_VERILENLER, kayit)
-        kendine_not_ekle(durum, f'*Otomatik başvuru gönderilemedi* ({hata})\n'
-                                f'*{k["veren"]}*: {k["baslik"]}\n'
-                                f'Elle göndermek için dokun: {wa_baglantisi(cep, b["metin"])}')
+        kendine_not_ekle(durum, f"*Başvuru e-postasının gidip gitmediği belli değil*\n{ilan}\n"
+                                "Gmail'de Gönderilmiş Postalar'a bak; orada yoksa elle gönder.\n"
+                                + elle_gonderim(tur, deger, b["metin"]))
+        kaydet(durum)
+        gunluk(f'başvuru e-postası belirsiz: {k["veren"]} ({hata})')
+        return
+    if hata.startswith((NUMARA_YOK, EPOSTA_ADRES_YOK)) or b["deneme"] >= BASVURU_DENEME_SINIRI:
+        b["durum"] = "birakildi"
+        # Numara WhatsApp'ta yoksa ve aynı ilanda e-posta da varsa başvuru e-postaya çevrilir.
+        yedek = next((adres for adres, e in kayit["eposta"].items()
+                      if tur == "telefon" and hata.startswith(NUMARA_YOK)
+                      and e["anahtar"] == k["anahtar"] and "basvuru" not in e
+                      and eposta_gecerli_mi(adres) and eposta_ayari(oku_json(AYARLAR, {}))), None)
+        if yedek:
+            kayit["eposta"][yedek]["basvuru"] = {"durum": "bekliyor", "deneme": 0,
+                                                 "metin": b["metin"]}
+            json_yaz(BAGLANTI_VERILENLER, kayit)
+            gunluk(f'{k["veren"]}: {hata}; başvuru e-postayla gönderilecek ({yedek})')
+            return
+        json_yaz(BAGLANTI_VERILENLER, kayit)
+        kendine_not_ekle(durum, f"*Otomatik başvuru gönderilemedi* ({hata})\n{ilan}\n"
+                                + elle_gonderim(tur, deger, b["metin"]))
         kaydet(durum)
         gunluk(f'otomatik başvuru bırakıldı: {k["veren"]} ({hata})')
-        bekleyen_whatsapp(durum, ayarlar, simdi)
         return
     json_yaz(BAGLANTI_VERILENLER, kayit)
     gunluk(f'otomatik başvuru gönderilemedi, yeniden denenecek: {k["veren"]} ({hata})')
@@ -1968,6 +2246,8 @@ def main():
     p.add_argument("--terminal", action="store_true",
                    help="--whatsapp-bagla ile: pencere açmadan QR kodunu terminale çiz "
                         "(ekransız Linux'ta kendiliğinden seçilir)")
+    p.add_argument("--eposta-bagla", action="store_true",
+                   help="cep telefonu olmayan ilanlara e-postayla başvurmak için Gmail'i bağla")
     p.add_argument("--kur", action="store_true",
                    help="kurulumu tek komutla yap: ayarlar, yapay zeka modeli, WhatsApp ve "
                         "zamanlayıcı (yapılmış adımlar atlanır)")
@@ -1982,7 +2262,7 @@ def main():
     if not (MAC or LINUX):
         print("Bu betik yalnızca macOS ve Linux'ta çalışır.")
         return 1
-    elle = a.simdi or a.whatsapp_bagla or a.whatsapp_dene or a.kur
+    elle = a.simdi or a.whatsapp_bagla or a.whatsapp_dene or a.eposta_bagla or a.kur
 
     # Aynı anda yalnızca bir kopya çalışır (örneğin elle --simdi ile launchd çakışırsa).
     # WhatsApp profilini de aynı anda yalnızca bir Chrome kullanabildiği için bu önemlidir.
@@ -2024,6 +2304,21 @@ def main():
             print("Gönderilmeyi bekleyen ilan mesajı şimdi arka planda gönderiliyor...", flush=True)
             bekleyen_whatsapp(durum, ayarlar, simdi)
         return 0
+    if a.eposta_bagla:
+        try:
+            bagli = eposta_bagla(ayarlar)
+        except (KeyboardInterrupt, EOFError):
+            print("\nDurduruldu; Gmail bağlanmadı.")
+            return 1
+        except (RuntimeError, OSError) as e:
+            print(f"Gmail bağlanamadı: {e}")
+            return 1
+        if bagli:
+            durum.pop("eposta_beklet", None)
+            durum.pop("son_eposta_hatasi", None)
+            kaydet(durum)
+            gunluk("Gmail bağlandı")
+        return 0 if bagli else 1
     if a.whatsapp_dene:
         if not whatsapp_acik:
             print("Ayarlar.json'da whatsapp_numara yok.")
@@ -2104,7 +2399,8 @@ def main():
     sablon = (ayarlar.get("hazir_mesaj") or "").strip()
     kapsam = ayarlar.get("otomatik_basvuru")
     kapsam = kapsam if kapsam in BASVURU_KAPSAMLARI else None
-    hazir = (sablon, baglanti_kaydi_oku(), kapsam) if sablon else None
+    hazir = ((sablon, baglanti_kaydi_oku(), kapsam, bool(eposta_ayari(ayarlar)))
+             if sablon else None)
     mesaj = mesaj_olustur(bekleyen, eksik, kacirma, simdi, hazir)
     SON_MESAJ.write_text(mesaj, encoding="utf-8")
 
