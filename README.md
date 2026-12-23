@@ -23,8 +23,10 @@ Bu proje Konya Barosu ile bağlantılı değildir ve baronun resmî bir aracı d
   bir mesaj ekler. İlanda cep telefonu varsa bu bir `wa.me` bağlantısıdır: telefonda dokununca
   ilanı verenin sohbeti mesaj yazı kutusunda hazır olarak açılır, gönder düğmesine siz
   basarsınız. Cep telefonu yoksa e-posta adresi ve aynı metin yazılır. Aynı cep telefonuna ya
-  da e-postaya ikinci kez hazır mesaj verilmez. Betik ilanı verenlere kendisi hiçbir zaman
-  mesaj göndermez.
+  da e-postaya ikinci kez hazır mesaj verilmez.
+- İsterseniz (`otomatik_basvuru` ayarı; varsayılan olarak kapalı) hazır mesajı cep telefonu
+  olan işveren ilanlarında ilanı verene kendisi gönderir. Ayrıntılar "Otomatik başvuru"
+  bölümünde.
 - Ağ yoksa (örneğin bilgisayar uykudan yeni uyanmışsa), site yanıt vermezse ya da model bir
   ilanı değerlendiremezse kendiliğinden yeniden dener; başarısız bir gün ertesi sabaha kalmaz.
 - İlk sayfa yaklaşık dört günlük ilanı tuttuğu için bilgisayar birkaç gün kapalı kalsa da
@@ -205,6 +207,30 @@ değerlendirtir ve bitince kapatır; model bellekte sürekli durmaz.
   gün yeniden denenir.
 - Modelin kararı bir öneridir; yanılabilir. İlanın tamamı ilan tahtasında durur.
 
+## Otomatik başvuru
+
+`Ayarlar.json`'da `otomatik_basvuru` `"hepsi"` ya da `"uygunlar"` ise betik hazır mesajı
+ilanı verene WhatsApp'tan kendisi gönderir. Varsayılan `"kapali"`dır; bu durumda betik
+ilanı verenlere hiçbir mesaj göndermez ve yalnızca dokunarak açacağınız bağlantıyı verir.
+
+- `"hepsi"`: cep telefonu olan her işveren ilanına gönderir. `"uygunlar"`: yalnızca modelin
+  "uygun" ya da "belki" dediği ilanlara gönderir.
+- Her numaraya en fazla bir kez gönderilir. Aynı büronun ikinci ilanına ikinci mesaj gitmez.
+- Mesajlar yalnızca hafta içi 09.00-18.00 arasında gider. Sabah 05.00'teki kontrolde
+  bulunan ilanlar sıraya alınır; mesajınızda "Otomatik başvuru: ... gönderilecek" yazar.
+- Her başlatmada en fazla bir mesaj gönderilir, yani iki mesaj arasında en az 15 dakika
+  olur. Bir günde en fazla 5 mesaj gönderilir; kalanlar ertesi iş gününe kalır.
+- Gönderilen her başvuru kendi sohbetinize "Otomatik başvuru gönderildi" diye bildirilir.
+- Numara WhatsApp'ta kayıtlı değilse ya da mesaj üç denemede gönderilemezse başvuru bırakılır
+  ve kendi sohbetinize, elle göndermeniz için `wa.me` bağlantısıyla bildirilir.
+- Otomatik başvuruyu kapatırsanız sırada bekleyen başvurular gönderilmez; kendi sohbetinize
+  bağlantılarıyla bildirilir.
+- İlanı verenin sohbeti okunmadı olarak işaretlenmez ve kendi sohbetinize yapılan işaret
+  değişmez.
+
+Gönderim durumu `BaglantiVerilenler.json`'da, her numaranın kaydındaki `basvuru` alanında
+tutulur (`bekliyor`, `gonderildi`, `birakildi`, `iptal`).
+
 ## WhatsApp Web'i bağlama
 
 `python3 BaroIlanTakibi.py --whatsapp-bagla` WhatsApp Web'i bir kez bağlar. Telefonda
@@ -223,13 +249,14 @@ kendiliğinden biter.
 
 ## Ayarlar
 
-`Ayarlar.json` dört anahtar içerir. `yapay_zeka` dışındakiler isteğe bağlıdır.
+`Ayarlar.json` beş anahtar içerir. `yapay_zeka` dışındakiler isteğe bağlıdır.
 
 | Anahtar | Açıklama |
 | --- | --- |
-| `whatsapp_numara` | Mesajın gönderileceği numara: ülke koduyla, `+` işareti ve boşluk olmadan (örneğin `905XXXXXXXXX`). Boş bırakılırsa WhatsApp mesajı gönderilmez. Betik yalnızca bu numaraya mesaj gönderir. |
+| `whatsapp_numara` | Mesajın gönderileceği numara: ülke koduyla, `+` işareti ve boşluk olmadan (örneğin `905XXXXXXXXX`). Boş bırakılırsa WhatsApp mesajı gönderilmez. Otomatik başvuru kapalıyken betik yalnızca bu numaraya mesaj gönderir. |
 | `kayit_dosyasi` | Yeni işveren ilanlarının ekleneceği Markdown dosyasının tam yolu. Dosya yoksa oluşturulur. Boş bırakılırsa kayıt tutulmaz. |
 | `hazir_mesaj` | İlanı verene gönderilecek hazır mesajın metni; `{ilan_basligi}` ilanın başlığıyla değiştirilir. Boş bırakılırsa hazır mesaj eklenmez. Metin kişisel bilgi içerebileceği için betikte değil bu dosyada durur. |
+| `otomatik_basvuru` | `"kapali"` (varsayılan), `"uygunlar"` ya da `"hepsi"`. Açıksa hazır mesaj ilanı verene betik tarafından gönderilir; ayrıntılar "Otomatik başvuru" bölümünde. `hazir_mesaj` ve `whatsapp_numara` da verilmiş olmalıdır. |
 | `yapay_zeka` | İlanları değerlendiren model. `model`: Hugging Face'teki MLX modelinin adı. `surum`: modelin sabitlenen sürümü (commit kimliği). `profil`: ilanların kimin için değerlendirildiğini anlatan metin (okul, sınıf, mezuniyet durumu, yaşadığı yer, yapabileceği işler); uygunluk kararı buna göre verilir. `python`: modelin Python'u, verilmezse betiğin klasöründeki `ModelOrtami/bin/python`. |
 
 ## Komutlar
@@ -259,6 +286,8 @@ güncellendiğinde değişiklik bir sonraki başlatmada kendiliğinden geçerli 
 - Model bir ilanı değerlendiremezse de 45 dakika sonra yeniden denenir; 08.00'den sonra
   mesaj değerlendirilebilen ilanlarla gönderilir.
 - Gönderilmemiş bir WhatsApp mesajı varsa her başlatmada gönderilmeye çalışılır.
+- Otomatik başvuru açıksa hafta içi 09.00-18.00 arasında her başlatmada sıradaki bir başvuru
+  gönderilir.
 
 Zamanlayıcıyla çalışırken betiğin çıktısı `Gunluk.log` dosyasına yazılır. Elle
 çalıştırdığınızda çıktı terminalde görünür.
@@ -273,7 +302,7 @@ Zamanlayıcıyla çalışırken betiğin çıktısı `Gunluk.log` dosyasına yaz
 | `WhatsAppProfili/` | WhatsApp Web oturumu (Chrome profili) |
 | `Gunluk.log` | Çalışma günlüğü |
 | `SonMesaj.txt` | Son oluşturulan mesajın metni |
-| `BaglantiVerilenler.json` | Hazır mesaj verilen cep telefonları ve e-postalar; aynı kişiye ikinci kez hazır mesaj verilmemesi için |
+| `BaglantiVerilenler.json` | Hazır mesaj verilen cep telefonları ve e-postalar; aynı kişiye ikinci kez hazır mesaj verilmemesi için. Otomatik başvuruların durumu da burada tutulur. |
 | `Kilit` | Aynı anda tek kopya çalışması için kullanılan boş dosya |
 
 Bu dosyalar kişisel veri içerir ve yalnızca sizin bilgisayarınızda kalır. Repodaki
@@ -299,10 +328,16 @@ cihazı çıkarın.
 ## Sınırlar ve uyarılar
 
 - Betik WhatsApp'ın resmî bir arayüzünü kullanmaz; WhatsApp Web'i bir tarayıcıda otomatik
-  olarak kullanır. WhatsApp'ın kullanım koşulları otomatik erişimi kısıtlar. Betik yalnızca
-  kendi numaranıza, günde bir mesaj gönderecek şekilde tasarlanmıştır; başka bir numaraya
-  gönderim istenirse Chrome'u hiç açmadan reddeder. Hazır mesaj bağlantılarını açıp
-  göndermek her zaman size kalır. Hesabınızla ilgili sorumluluk size aittir.
+  olarak kullanır. WhatsApp'ın kullanım koşulları otomatik erişimi kısıtlar. Otomatik
+  başvuru kapalıyken betik yalnızca kendi numaranıza, günde bir mesaj gönderir; başka bir
+  numaraya gönderim istenirse Chrome'u hiç açmadan reddeder. Hesabınızla ilgili sorumluluk
+  size aittir.
+- Otomatik başvuru açıkken betik, rehberinizde olmayan numaralara sizin adınıza mesaj
+  gönderir. WhatsApp tanımadığı numaralara otomatik gönderilen mesajları istenmeyen mesaj
+  sayabilir; alıcılar sizi engeller ya da bildirirse hesabınız kısıtlanabilir veya
+  kapatılabilir. Günlük sınır, mesai saati ve her numaraya tek mesaj kuralı bu riski azaltır
+  ama ortadan kaldırmaz. Ayrıca `"hepsi"` seçeneği, şartlarını karşılamadığınız ilanlara da
+  (örneğin mezuniyet isteyen avukat ilanlarına) mesaj gönderir.
 - İlan tahtasının ya da WhatsApp Web'in sayfa yapısı değişirse betiğin ilgili kısımlarının
   güncellenmesi gerekir. Betik böyle bir durumda hatayı günlüğe yazar ve masaüstü
   bildirimiyle haber verir.

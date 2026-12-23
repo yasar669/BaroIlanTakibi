@@ -49,8 +49,18 @@ telefonu varsa bu bir wa.me bağlantısıdır: telefonda dokununca ilanı vereni
 yazı kutusunda hazır olarak açılır, gönder düğmesine kullanıcı kendisi basar. Cep telefonu
 yoksa e-posta adresi ve aynı metin yazılır, kullanıcı elle gönderir. Aynı cep telefonuna ya
 da e-postaya ikinci kez hazır mesaj verilmez; verilenler BaglantiVerilenler.json'da tutulur.
-Betik ilanı verenlere hiçbir zaman kendisi mesaj göndermez: whatsapp_gonder() yalnızca
-Ayarlar.json'daki kendi numaraya gönderir, başka bir numara verilirse Chrome'u hiç açmaz.
+whatsapp_gonder() yalnızca Ayarlar.json'daki kendi numaraya gönderir, başka bir numara
+verilirse Chrome'u hiç açmaz.
+
+Otomatik başvuru (isteğe bağlı, varsayılan olarak kapalı): Ayarlar.json'da "otomatik_basvuru"
+"hepsi" ya da "uygunlar" ise hazır mesaj, cep telefonu olan işveren ilanlarında ilanı verene
+betik tarafından WhatsApp'tan gönderilir ("uygunlar": yalnızca modelin uygun ya da belki
+dediği ilanlar). Her numaraya en fazla bir kez, yalnızca hafta içi BASVURU_SAATLERI arasında,
+her başlatmada en fazla bir tane (yani aralarında en az 15 dakika) ve günde en fazla
+GUNLUK_BASVURU_SINIRI mesaj gönderilir. Gönderilen her başvuru kullanıcıya kendi sohbetinde
+bildirilir. Gönderilemeyen başvuru (numara WhatsApp'ta yoksa hemen, başka bir hatada
+BASVURU_DENEME_SINIRI denemeden sonra) bırakılır ve kullanıcıya elle göndermesi için wa.me
+bağlantısıyla bildirilir. basvuru_gonder() yalnızca bu sıradaki numaralara gönderir.
 
 Zamanlama (16 Aralık 2026'da yeniden düzenlendi): macOS'ta launchd, Linux'ta systemd
 zamanlayıcısı bu betiği saat 05.00'te, açılışta ve ayrıca her 15 dakikada bir başlatır.
@@ -106,8 +116,13 @@ BAGLA_SURESI_DK = 10       # QR kodunun okutulması için beklenen süre
 ESITLEME_SURESI_DK = 10    # QR okutulduktan sonra ilk eşitlemeye tanınan ek süre
 BAGLANDI_BEKLEME_SN = 60   # sohbet listesi göründükten sonra pencerenin açık kalacağı süre
 OTURUM_YOK_BEKLEME_DK = 60  # oturum yokken WhatsApp bu kadar dakikada bir denenir
+BASVURU_SAATLERI = (9, 18)   # otomatik başvuru hafta içi bu saatler arasında gönderilir
+GUNLUK_BASVURU_SINIRI = 5    # bir günde gönderilecek en fazla otomatik başvuru
+BASVURU_DENEME_SINIRI = 3    # gönderilemeyen başvuru bu kadar denemeden sonra bırakılır
+BASVURU_KAPSAMLARI = ("hepsi", "uygunlar")
 OTURUM_YOK = "WhatsApp Web oturumu açık değil (QR kodu bir kez telefonla okutulmalı)"
 GITMEDI = "Enter'a basıldı ama mesaj gitmedi, WhatsApp Web'in yazı kutusunda duruyor"
+NUMARA_YOK = "numara WhatsApp'ta kayıtlı değil"
 
 KLASOR = Path(__file__).resolve().parent
 DURUM = KLASOR / "Durum.json"
@@ -465,9 +480,16 @@ def baglanti_kaydi_oku():
     return kayit
 
 
-def hazir_mesaj_satirlari(ilan, sablon, kayit, simdi):
+def basvuru_kapsaminda_mi(ilan, kapsam):
+    if kapsam == "hepsi":
+        return True
+    return kapsam == "uygunlar" and uygunluk_sirasi(ilan) <= UYGUNLUK_SIRASI["belki"]
+
+
+def hazir_mesaj_satirlari(ilan, sablon, kayit, kapsam, simdi):
     """İlanın altına konacak hazır mesaj satırlarını döndürür ve hazır mesaj verilen cep
-    telefonunu ve e-postayı kayda ekler. Kaydı diske main() yazar."""
+    telefonunu ve e-postayı kayda ekler. Otomatik başvuru açıksa (kapsam) ve ilan kapsamdaysa
+    cep telefonunun kaydına gönderilecek başvuru da eklenir. Kaydı diske main() yazar."""
     cep, eposta = iletisim_bul(ilan)
     hedefler = [(tur, deger) for tur, deger in (("telefon", cep), ("eposta", eposta)) if deger]
     if not hedefler:
@@ -482,6 +504,16 @@ def hazir_mesaj_satirlari(ilan, sablon, kayit, simdi):
         kayit[tur].setdefault(deger, {"anahtar": ilan["anahtar"], "tarih": f"{simdi:%d.%m.%Y}",
                                       "veren": ilan["veren"], "baslik": ilan["baslik"]})
     metin = hazir_metin(sablon, ilan)
+    if cep and basvuru_kapsaminda_mi(ilan, kapsam):
+        b = kayit["telefon"][cep].setdefault("basvuru", {"durum": "bekliyor", "deneme": 0,
+                                                        "metin": metin})
+        if b["durum"] == "bekliyor":
+            bas, son = BASVURU_SAATLERI
+            return [f"Otomatik başvuru: hazır mesaj hafta içi {bas:02d}.00-{son:02d}.00 arasında "
+                    "bu numaraya WhatsApp'tan gönderilecek; gönderilince haber verilecek."]
+        if b["durum"] == "gonderildi":
+            return [f'Otomatik başvuru gönderildi ({b.get("zaman", "")}).']
+        # Bırakılan ya da iptal edilen başvuru: bağlantı elle gönderim için verilir.
     if cep:
         return ["Hazır mesaj (dokun, sohbet mesajla açılır; gönder'e sen bas):",
                 wa_baglantisi(cep, metin)]
@@ -495,7 +527,8 @@ def uygunluk_sirasi(ilan):
 
 
 def mesaj_olustur(liste, eksik, kacirma, simdi, hazir=None):
-    # hazir verilirse (hazır metin, bağlantı kaydı) her ilanın altına hazır mesaj eklenir.
+    # hazir verilirse (hazır metin, bağlantı kaydı, otomatik başvuru kapsamı) her ilanın
+    # altına hazır mesaj eklenir.
     # eksik: yapay zekanın değerlendiremediği yeni ilan sayısı.
     satirlar = [f"*Konya Barosu ilan tahtası, {simdi:%d.%m.%Y}*"]
     if not liste:
@@ -956,19 +989,39 @@ def qr_ciz(satirlar, kenar=4):
 
 
 def whatsapp_gonder(numara, metin):
-    """Mesajı başsız Chrome'da WhatsApp Web üzerinden verilen numaraya gönderir.
-
-    Ekranda pencere açılmaz, WhatsApp uygulaması açılmaz, kullanıcının işi bölünmez.
-    Başarılıysa None, değilse nedenini döndürür. Mesaj, WhatsApp Web'in yazı kutusundan
-    çıkıp sohbette saat simgesi olmadan görününce gönderilmiş sayılır.
-
-    Mesaj yalnızca Ayarlar.json'daki kendi numaraya gönderilir. Başka bir numara verilirse
-    Chrome hiç açılmaz; betik ilanı verenlere hiçbir zaman kendisi mesaj göndermez.
+    """Mesajı kullanıcının kendi numarasına gönderir. Başarılıysa None, değilse nedenini
+    döndürür. Mesaj yalnızca Ayarlar.json'daki kendi numaraya gönderilir; başka bir numara
+    verilirse Chrome hiç açılmaz. İlanı verenlere giden başvurular basvuru_gonder() ile gider.
     """
     kendi = re.sub(r"\D", "", str(oku_json(AYARLAR, {}).get("whatsapp_numara") or ""))
     if not kendi or re.sub(r"\D", "", str(numara)) != kendi:
         return ("gönderim durduruldu: numara Ayarlar.json'daki kendi numaran değil "
-                "(betik yalnızca kendine mesaj gönderir)")
+                "(ilanı verenlere yalnızca otomatik başvuru sırasındaki mesajlar gider)")
+    return whatsapp_web_gonder(kendi, metin, okunmadi=True)
+
+
+def basvuru_gonder(cep, metin):
+    """Otomatik başvuruyu ilanı verene gönderir. Yalnızca otomatik_basvuru açıkken ve numara
+    BaglantiVerilenler.json'da gönderilmeyi bekleyen bir başvuruya aitse gönderir; aksi halde
+    Chrome hiç açılmaz. Başarılıysa None, değilse nedenini döndürür."""
+    if oku_json(AYARLAR, {}).get("otomatik_basvuru") not in BASVURU_KAPSAMLARI:
+        return "gönderim durduruldu: otomatik başvuru Ayarlar.json'da kapalı"
+    b = baglanti_kaydi_oku()["telefon"].get(cep, {}).get("basvuru") or {}
+    if (not re.fullmatch(r"905\d{9}", cep) or b.get("durum") != "bekliyor"
+            or b.get("metin") != metin):
+        return "gönderim durduruldu: numara gönderilmeyi bekleyen bir başvuruya ait değil"
+    # İlanı verenin sohbeti okunmadı olarak işaretlenmez; o işaret yalnızca kendi sohbet içindir.
+    return whatsapp_web_gonder(cep, metin, okunmadi=False)
+
+
+def whatsapp_web_gonder(numara, metin, okunmadi):
+    """Mesajı başsız Chrome'da WhatsApp Web üzerinden verilen numaraya gönderir. Doğrudan
+    çağrılmaz; whatsapp_gonder() ve basvuru_gonder() numarayı denetledikten sonra çağırır.
+
+    Ekranda pencere açılmaz, WhatsApp uygulaması açılmaz, kullanıcının işi bölünmez.
+    Başarılıysa None, değilse nedenini döndürür. Mesaj, WhatsApp Web'in yazı kutusundan
+    çıkıp sohbette saat simgesi olmadan görününce gönderilmiş sayılır.
+    """
     url = f"{WHATSAPP_WEB}send?phone={numara}&text={quote(metin, safe='')}"
     ilk_satir = sade(metin.splitlines()[0])
     try:
@@ -989,6 +1042,9 @@ def whatsapp_gonder(numara, metin):
                 return OTURUM_YOK
             if d.get("durum") == "sohbet" and ilk_satir in sade(d.get("kutu")):
                 break
+            # Numara WhatsApp'ta yoksa WhatsApp Web bunu bir pencerede söyler; beklemeye gerek yok.
+            if re.search(r"geçersiz|invalid", d.get("pencere") or "", re.I):
+                return f"{NUMARA_YOK} ({d['pencere']})"
             if time.time() > bitis:
                 if d.get("pencere"):
                     return f"sohbet açılmadı, WhatsApp Web şunu gösterdi: {d['pencere']}"
@@ -1032,8 +1088,11 @@ def whatsapp_gonder(numara, metin):
                 gunluk("Gönderim doğrulanamadı (yazı kutusu boşaldı ama mesaj sohbette "
                        "görülemedi); gönderildi sayıldı")
                 time.sleep(10)
-        okunmadi_isaretle(c, baslik)
-        time.sleep(3)  # işaretin sunucuya ulaşması beklenir
+        if okunmadi:
+            okunmadi_isaretle(c, baslik)
+            time.sleep(3)  # işaretin sunucuya ulaşması beklenir
+        else:
+            time.sleep(5)  # mesajın kuyruktan sunucuya ulaşması için kısa bir süre
         return None
     except (ConnectionError, TimeoutError, RuntimeError, OSError) as e:
         return f"WhatsApp Web ile gönderim yarıda kaldı ({e})"
@@ -1244,6 +1303,92 @@ def bekleyen_whatsapp(durum, ayarlar, simdi):
     gunluk("WhatsApp mesajı gönderildi")
 
 
+def kendine_not_ekle(durum, metin):
+    # Kendi sohbetine gidecek kısa bir notu bekleyen mesaja ekler; bekleyen mesaj yoksa yeni bir
+    # mesaj olarak bekletir. Not bekleyen_whatsapp() ile gönderilir.
+    bekleyen = durum.get("whatsapp_bekleyen")
+    if bekleyen:
+        bekleyen["metin"] += "\n\n" + metin
+    else:
+        durum["whatsapp_bekleyen"] = {"metin": metin, "anahtarlar": []}
+
+
+def basvurulari_gonder(durum, ayarlar, simdi):
+    """Sırada bekleyen otomatik başvurulardan en eskisini gönderir (her başlatmada en fazla bir
+    tane). Yalnızca otomatik başvuru açıksa, hafta içi BASVURU_SAATLERI arasında ve günlük sınır
+    dolmamışsa çalışır. Otomatik başvuru kapatılmışsa sırada bekleyenler iptal edilir ve
+    kullanıcıya elle göndermesi için bağlantılarıyla bildirilir."""
+    kayit = baglanti_kaydi_oku()
+    sira = sorted(((cep, k) for cep, k in kayit["telefon"].items()
+                   if (k.get("basvuru") or {}).get("durum") == "bekliyor"),
+                  key=lambda x: x[1]["tarih"][6:] + x[1]["tarih"][3:5] + x[1]["tarih"][:2])
+    if not sira:
+        return
+    if ayarlar.get("otomatik_basvuru") not in BASVURU_KAPSAMLARI:
+        satirlar = ["*Otomatik başvuru kapatıldığı için şu başvurular gönderilmedi*",
+                    "Elle göndermek için bağlantıya dokun:"]
+        for cep, k in sira:
+            k["basvuru"]["durum"] = "iptal"
+            satirlar += ["", f'*{k["veren"]}*: {k["baslik"]}',
+                         wa_baglantisi(cep, k["basvuru"]["metin"])]
+        json_yaz(BAGLANTI_VERILENLER, kayit)
+        kendine_not_ekle(durum, "\n".join(satirlar))
+        kaydet(durum)
+        gunluk(f"otomatik başvuru kapalı: sıradaki {len(sira)} başvuru iptal edildi")
+        bekleyen_whatsapp(durum, ayarlar, simdi)
+        return
+    bas, son = BASVURU_SAATLERI
+    if simdi.weekday() >= 5 or not bas <= simdi.hour < son:
+        return
+    bugun = simdi.date().isoformat()
+    gunluk_sayi = durum.get("basvuru_sayisi", {})
+    if gunluk_sayi.get("tarih") != bugun:
+        gunluk_sayi = {"tarih": bugun, "sayi": 0}
+    if gunluk_sayi["sayi"] >= GUNLUK_BASVURU_SINIRI:
+        return
+    beklet = durum.get("whatsapp_beklet")  # WhatsApp Web oturumu yokken boşuna denenmez
+    if beklet and simdi < datetime.fromisoformat(beklet):
+        return
+    cep, k = sira[0]
+    b = k["basvuru"]
+    hata = basvuru_gonder(cep, b["metin"])
+    saat = f"{datetime.now():%d.%m.%Y %H:%M}"
+    if hata is None:
+        b.update(durum="gonderildi", zaman=saat)
+        gunluk_sayi["sayi"] += 1
+        durum["basvuru_sayisi"] = gunluk_sayi
+        json_yaz(BAGLANTI_VERILENLER, kayit)
+        kendine_not_ekle(durum, f'*Otomatik başvuru gönderildi ({saat})*\n'
+                                f'*{k["veren"]}*: {k["baslik"]}')
+        kaydet(durum)
+        gunluk(f'otomatik başvuru gönderildi: {k["veren"]} ({k["baslik"]})')
+        bildirim("Baro ilan tahtası", f'Otomatik başvuru gönderildi: {k["veren"]}')
+        bekleyen_whatsapp(durum, ayarlar, simdi)
+        return
+    if hata == OTURUM_YOK:
+        return  # başvuru sırada kalır; oturum bekleyen_whatsapp() ile bildirilir
+    b["deneme"] = b.get("deneme", 0) + 1
+    b["son_hata"] = hata
+    if hata.startswith(NUMARA_YOK) or b["deneme"] >= BASVURU_DENEME_SINIRI:
+        b["durum"] = "birakildi"
+        json_yaz(BAGLANTI_VERILENLER, kayit)
+        kendine_not_ekle(durum, f'*Otomatik başvuru gönderilemedi* ({hata})\n'
+                                f'*{k["veren"]}*: {k["baslik"]}\n'
+                                f'Elle göndermek için dokun: {wa_baglantisi(cep, b["metin"])}')
+        kaydet(durum)
+        gunluk(f'otomatik başvuru bırakıldı: {k["veren"]} ({hata})')
+        bekleyen_whatsapp(durum, ayarlar, simdi)
+        return
+    json_yaz(BAGLANTI_VERILENLER, kayit)
+    gunluk(f'otomatik başvuru gönderilemedi, yeniden denenecek: {k["veren"]} ({hata})')
+
+
+def arka_plan_isleri(durum, ayarlar, simdi):
+    # Her başlatmada: önce kendi sohbetine bekleyen mesaj, sonra sıradaki otomatik başvuru.
+    bekleyen_whatsapp(durum, ayarlar, simdi)
+    basvurulari_gonder(durum, ayarlar, simdi)
+
+
 def tekrar_denenebilir_mi(durum, simdi):
     # Sayfa okunamadıysa bir sonraki Chrome denemesi en erken TEKRAR_DENEME_DK dakika sonra
     # yapılır; site uzun süre yanıt vermezse Chrome her 15 dakikada bir açılmaz.
@@ -1320,10 +1465,10 @@ def main():
         return 1 if hata else 0
 
     if not a.simdi and not kontrol_zamani_mi(durum, simdi):
-        bekleyen_whatsapp(durum, ayarlar, simdi)  # gönderilmemiş mesaj varsa
+        arka_plan_isleri(durum, ayarlar, simdi)  # gönderilmemiş mesaj varsa
         return 0
     if not a.simdi and not tekrar_denenebilir_mi(durum, simdi):
-        bekleyen_whatsapp(durum, ayarlar, simdi)
+        arka_plan_isleri(durum, ayarlar, simdi)
         return 0
 
     if not site_erisilebilir_mi():
@@ -1334,7 +1479,7 @@ def main():
             return 1
         if gunde_bir_kez(durum, "son_ag_gunlugu", simdi):
             gunluk("ilan tahtasına ulaşılamadı (ağ yok ya da site kapalı), 15 dakikada bir yeniden bakılacak")
-        bekleyen_whatsapp(durum, ayarlar, simdi)
+        arka_plan_isleri(durum, ayarlar, simdi)
         return 0
 
     try:
@@ -1351,7 +1496,7 @@ def main():
                        and gunde_bir_kez(durum, "son_hata_bildirimi", simdi)):
             bildirim("Baro ilan tahtası", f"Bugünkü kontrol henüz yapılamadı: {e}. "
                      f"{TEKRAR_DENEME_DK} dakikada bir kendiliğinden yeniden denenecek.")
-        bekleyen_whatsapp(durum, ayarlar, simdi)
+        arka_plan_isleri(durum, ayarlar, simdi)
         return 1
 
     gorulen = durum["gorulen"]
@@ -1378,14 +1523,16 @@ def main():
         if not (a.simdi or simdi - esik >= timedelta(hours=HATA_BILDIRIM_SAAT)):
             durum["son_basarisiz_deneme"] = simdi.isoformat(timespec="seconds")
             kaydet(durum)
-            bekleyen_whatsapp(durum, ayarlar, simdi)
+            arka_plan_isleri(durum, ayarlar, simdi)
             return 1
     durum.pop("son_basarisiz_deneme", None)
 
     isveren = [v for v in gorulen.values() if v["tur"] == "Isveren"]
     bekleyen = [v for v in isveren if not v.get("gonderildi")]
     sablon = (ayarlar.get("hazir_mesaj") or "").strip()
-    hazir = (sablon, baglanti_kaydi_oku()) if sablon else None
+    kapsam = ayarlar.get("otomatik_basvuru")
+    kapsam = kapsam if kapsam in BASVURU_KAPSAMLARI else None
+    hazir = (sablon, baglanti_kaydi_oku(), kapsam) if sablon else None
     mesaj = mesaj_olustur(bekleyen, eksik, kacirma, simdi, hazir)
     SON_MESAJ.write_text(mesaj, encoding="utf-8")
 
@@ -1425,7 +1572,7 @@ def main():
     gunluk(f"kontrol tamam: sayfada {len(ilanlar)} ilan, {len(yeniler)} yeni, "
            f"{len(bekleyen)} işveren ilanı bildirildi")
 
-    bekleyen_whatsapp(durum, ayarlar, simdi)
+    arka_plan_isleri(durum, ayarlar, simdi)
     return 0
 
 
