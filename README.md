@@ -245,7 +245,7 @@ ilanı verenlere hiçbir mesaj göndermez ve yalnızca dokunarak açacağınız 
 - Mesajlar yalnızca hafta içi 09.00-18.00 arasında gider. Sabah 05.00'teki kontrolde
   bulunan ilanlar sıraya alınır; mesajınızda "Otomatik başvuru: ... gönderilecek" yazar.
 - Her başlatmada en fazla bir mesaj gönderilir, yani iki mesaj arasında en az 15 dakika
-  olur. Bir günde en fazla 5 mesaj gönderilir; kalanlar ertesi iş gününe kalır.
+  olur. Günlük sayı sınırı yoktur; 18.00'e kadar sırası gelmeyenler ertesi iş gününe kalır.
 - Gönderilen mesaj, modelin o ilan için yazdığı başvuru mesajıdır (denetimden geçmediyse
   hazır mesajınız). Gönderilen her başvuru kendi sohbetinize "Otomatik başvuru gönderildi"
   diye, gönderilen mesajın kendisiyle birlikte bildirilir.
@@ -276,7 +276,7 @@ oluşturulur. Komut yalnızca size bir deneme e-postası gönderir ve ancak o gi
 
 - Cep telefonu olan ilana yalnızca WhatsApp'tan yazılır. WhatsApp'tan gönderilemezse ve
   ilanda e-posta da varsa başvuru e-postayla gönderilir.
-- Saatler, günde en fazla 5 başvuru sınırı ve "her adrese bir kez" kuralı WhatsApp ile ortaktır.
+- Saatler ve "her adrese bir kez" kuralı WhatsApp ile ortaktır.
 - Özgeçmiş, betiğin klasörüne `Ozgecmis.pdf` olarak kopyalanır ve her başvuruya eklenir;
   mesaja "Özgeçmişimi ekte bulabilirsiniz." cümlesi yazılır. Eklemekten vazgeçmek için
   dosyayı silin.
@@ -400,7 +400,7 @@ cihazı çıkarın.
 - Otomatik başvuru açıkken betik, rehberinizde olmayan numaralara sizin adınıza mesaj
   gönderir. WhatsApp tanımadığı numaralara otomatik gönderilen mesajları istenmeyen mesaj
   sayabilir; alıcılar sizi engeller ya da bildirirse hesabınız kısıtlanabilir veya
-  kapatılabilir. Günlük sınır, mesai saati ve her numaraya tek mesaj kuralı bu riski azaltır
+  kapatılabilir. Mesai saati, aralıklı gönderim ve her numaraya tek mesaj kuralı bu riski azaltır
   ama ortadan kaldırmaz. Ayrıca `"hepsi"` seçeneği, şartlarını karşılamadığınız ilanlara da
   (örneğin mezuniyet isteyen avukat ilanlarına) mesaj gönderir.
 - İlan tahtasının ya da WhatsApp Web'in sayfa yapısı değişirse betiğin ilgili kısımlarının

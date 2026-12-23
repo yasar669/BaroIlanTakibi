@@ -71,10 +71,9 @@ verilirse Chrome'u hiç açmaz.
 Otomatik başvuru (isteğe bağlı, varsayılan olarak kapalı): Ayarlar.json'da "otomatik_basvuru"
 "hepsi" ya da "uygunlar" ise hazır mesaj, cep telefonu olan işveren ilanlarında ilanı verene
 betik tarafından WhatsApp'tan gönderilir ("uygunlar": yalnızca modelin uygun ya da belki
-dediği ilanlar). Her numaraya en fazla bir kez, yalnızca hafta içi BASVURU_SAATLERI arasında,
-her başlatmada en fazla bir tane (yani aralarında en az 15 dakika) ve günde en fazla
-GUNLUK_BASVURU_SINIRI mesaj gönderilir. Gönderilen her başvuru kullanıcıya kendi sohbetinde
-bildirilir. Gönderilemeyen başvuru (numara WhatsApp'ta yoksa hemen, başka bir hatada
+dediği ilanlar). Her numaraya en fazla bir kez, yalnızca hafta içi BASVURU_SAATLERI arasında ve
+her başlatmada en fazla bir tane (yani aralarında en az 15 dakika) mesaj gönderilir; günlük sayı
+sınırı yoktur. Gönderilen her başvuru kullanıcıya kendi sohbetinde bildirilir. Gönderilemeyen başvuru (numara WhatsApp'ta yoksa hemen, başka bir hatada
 BASVURU_DENEME_SINIRI denemeden sonra) bırakılır ve kullanıcıya elle göndermesi için wa.me
 bağlantısıyla bildirilir. basvuru_gonder() yalnızca bu sıradaki numaralara gönderir.
 
@@ -82,7 +81,7 @@ E-postayla başvuru (24 Aralık 2026'dan beri, isteğe bağlı): Otomatik başvu
 --eposta-bagla ile bir Gmail adresi bağlandıysa, cep telefonu olmayan ama e-postası olan
 işveren ilanlarına başvuru o adresten e-postayla gönderilir. Cep telefonu varsa yalnızca
 WhatsApp kullanılır; numara WhatsApp'ta kayıtlı değilse ve ilanda e-posta da varsa başvuru
-e-postaya çevrilir. Saatler, günlük sınır ve "her adrese bir kez" kuralı WhatsApp ile ortaktır.
+e-postaya çevrilir. Saatler ve "her adrese bir kez" kuralı WhatsApp ile ortaktır.
 Gmail'e hesabın parolasıyla değil, Google'ın verdiği uygulama şifresiyle girilir; şifre
 macOS'ta Anahtar Zinciri'nde, Linux'ta yalnızca kullanıcının okuyabildiği EpostaSifresi
 dosyasında durur. Klasörde Ozgecmis.pdf varsa e-postaya eklenir. Bağlantı gönderim sırasında
@@ -155,7 +154,6 @@ ESITLEME_SURESI_DK = 10    # QR okutulduktan sonra ilk eşitlemeye tanınan ek s
 BAGLANDI_BEKLEME_SN = 60   # sohbet listesi göründükten sonra pencerenin açık kalacağı süre
 OTURUM_YOK_BEKLEME_DK = 60  # oturum yokken WhatsApp bu kadar dakikada bir denenir
 BASVURU_SAATLERI = (9, 18)   # otomatik başvuru hafta içi bu saatler arasında gönderilir
-GUNLUK_BASVURU_SINIRI = 5    # bir günde gönderilecek en fazla otomatik başvuru
 BASVURU_DENEME_SINIRI = 8    # gönderilemeyen başvuru bu kadar denemeden sonra bırakılır
 BASVURU_KAPSAMLARI = ("hepsi", "uygunlar")
 OTURUM_YOK = "WhatsApp Web oturumu açık değil (QR kodu bir kez telefonla okutulmalı)"
@@ -2296,12 +2294,6 @@ def eposta_sorununu_bildir(durum, hata, simdi):
     kaydet(durum)
 
 
-def bugunku_sayi(durum, simdi):
-    sayi = durum.get("basvuru_sayisi", {})
-    bugun = simdi.date().isoformat()
-    return sayi if sayi.get("tarih") == bugun else {"tarih": bugun, "sayi": 0}
-
-
 def basvurulari_dogrula(durum, ayarlar, simdi):
     """Sonucu bilinmeyen (gönderilirken bağlantısı kopan ya da bilgisayarı kapanan) başvurulara
     yeniden bakar. Mesaj oradaysa gönderildi sayılır; ayrı kontrollerde bulunamazsa sıraya geri
@@ -2325,15 +2317,15 @@ def basvurulari_dogrula(durum, ayarlar, simdi):
                 continue  # şimdi bakılamadı; bir sonraki başlatmada yeniden bakılır
             b["kontrol_sayisi"] = b.get("kontrol_sayisi", 0) + 1
             if sonuc == "gitti":
-                basvuru_sonucunu_isle(durum, kayit, bugunku_sayi(durum, simdi), tur, deger, k,
+                basvuru_sonucunu_isle(durum, kayit, tur, deger, k,
                                       b.get("giden") or b["metin"], None)
             elif sonuc == "bekliyor" and b["kontrol_sayisi"] >= BEKLEYEN_KONTROL_SINIRI:
                 b["deneme"] = BASVURU_DENEME_SINIRI
-                basvuru_sonucunu_isle(durum, kayit, None, tur, deger, k, None,
+                basvuru_sonucunu_isle(durum, kayit, tur, deger, k, None,
                                       "WhatsApp mesajı sunucuya iletmedi")
             elif b["kontrol_sayisi"] >= YOK_KONTROL_SAYISI.get(sonuc, 10 ** 6):
                 b["durum"] = "bekliyor"
-                basvuru_sonucunu_isle(durum, kayit, None, tur, deger, k, None,
+                basvuru_sonucunu_isle(durum, kayit, tur, deger, k, None,
                                       "mesaj gitmemiş, yeniden gönderilecek")
             else:
                 json_yaz(BAGLANTI_VERILENLER, kayit)
@@ -2342,8 +2334,8 @@ def basvurulari_dogrula(durum, ayarlar, simdi):
 def basvurulari_gonder(durum, ayarlar, simdi):
     """Sırada bekleyen otomatik başvurulardan en eskisini WhatsApp'tan ya da e-postayla gönderir
     (her başlatmada en fazla bir tane). Yalnızca otomatik başvuru açıksa, hafta içi
-    BASVURU_SAATLERI arasında ve günlük sınır dolmamışsa çalışır. Otomatik başvuru kapatılmışsa
-    sırada bekleyenler iptal edilir ve kullanıcıya elle göndermesi için bildirilir."""
+    BASVURU_SAATLERI arasında çalışır. Otomatik başvuru kapatılmışsa sırada bekleyenler iptal
+    edilir ve kullanıcıya elle göndermesi için bildirilir."""
     onceki_not = (durum.get("whatsapp_bekleyen") or {}).get("metin")
     basvurulari_dogrula(durum, ayarlar, simdi)
     siradakini_gonder(durum, ayarlar, simdi)
@@ -2374,9 +2366,6 @@ def siradakini_gonder(durum, ayarlar, simdi):
     bas, son = BASVURU_SAATLERI
     if simdi.weekday() >= 5 or not bas <= simdi.hour < son:
         return
-    gunluk_sayi = bugunku_sayi(durum, simdi)
-    if gunluk_sayi["sayi"] >= GUNLUK_BASVURU_SINIRI:
-        return
     # WhatsApp ya da Gmail oturumu yoksa o yolun başvuruları bekler, öteki yolunkiler gider.
     kapali = {tur for tur, anahtar in (("telefon", "whatsapp_beklet"), ("eposta", "eposta_beklet"))
               if durum.get(anahtar) and simdi < datetime.fromisoformat(durum[anahtar])}
@@ -2405,19 +2394,17 @@ def siradakini_gonder(durum, ayarlar, simdi):
             # Diskteki kayıt "kontrol" olarak kalır; basvurulari_dogrula() sonraki başlatmada bakar.
             gunluk(f'{k["veren"]}: {hata}; bir sonraki başlatmada kontrol edilecek')
             return
-        basvuru_sonucunu_isle(durum, kayit, gunluk_sayi, tur, deger, k, giden, hata)
+        basvuru_sonucunu_isle(durum, kayit, tur, deger, k, giden, hata)
         return
 
 
-def basvuru_sonucunu_isle(durum, kayit, gunluk_sayi, tur, deger, k, giden, hata):
+def basvuru_sonucunu_isle(durum, kayit, tur, deger, k, giden, hata):
     b = k["basvuru"]
     saat = f"{datetime.now():%d.%m.%Y %H:%M}"
     yol = "WhatsApp" if tur == "telefon" else f"e-posta, {deger}"
     ilan = f'*{k["veren"]}*: {k["baslik"]}'
     if hata is None:
         b.update(durum="gonderildi", zaman=saat)
-        gunluk_sayi["sayi"] += 1
-        durum["basvuru_sayisi"] = gunluk_sayi
         if tur == "eposta":
             durum.pop("eposta_beklet", None)
             durum.pop("son_eposta_hatasi", None)
