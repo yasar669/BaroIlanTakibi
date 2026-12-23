@@ -227,6 +227,7 @@ geçmezse yerine hazır mesajınız olduğu gibi kullanılır:
 - Çalışma isteğini soru olarak sormuyorsa ya da "uygun değilim", "avukat olarak çalışamam" gibi
   sizi baştan eleyen bir ifade içeriyorsa.
 - "Sorumluluk bilincim", "değer katmak" gibi yapay duran kalıp sözler içeriyorsa.
+- Hazır mesajınızın aynısıysa.
 - Bağlantı, e-posta adresi ya da emoji içeriyorsa, "Bey" ya da "Hanım" diye cinsiyet
   varsayarak hitap ediyorsa ya da çok kısa veya çok uzunsa.
 

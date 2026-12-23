@@ -305,6 +305,20 @@ def ozel_adlar(sablon):
     return adlar
 
 
+def buyuk_harfi_duzelt(metin):
+    # Art arda tamamı büyük harfle yazılmış kelimeler (ilan başlıkları) olağan yazıma çevrilir:
+    # "AVUKAT ARANIYOR" yerine "Avukat Aranıyor". Tek kelime (UYAP gibi) olduğu gibi kalır.
+    def kelime(k):
+        w = k.group(0)
+        kucuk = w.replace("I", "ı").replace("İ", "i").lower()
+        return w if w in KISALTMALAR else kucuk if w in ("VE", "İLE", "VEYA", "İÇİN") else w[0] + kucuk[1:]
+    harf = "A-ZÇĞİÖŞÜ"
+    return re.sub(rf"\b[{harf}]{{2,}}(?:[ /&–-]+[{harf}]{{2,}})+\b",
+                  lambda k: re.sub(rf"[{harf}]+", kelime, k.group(0)), metin)
+
+
+KISALTMALAR = {"UYAP", "CMK", "KVKK", "SGK"}
+
 # Kişiyi baştan eleyen ifadeler: başvuru mesajı neyin yapılamadığını değil, ne istendiğini anlatır.
 ELEYEN = re.compile(r"\buygun değilim|\bmaalesef\b|\bkarşıla(?:mıyorum|yamıyorum|mamaktayım)|"
                     r"\b(?:çalış|başla|yap|ol|başvur)[a-zçğıöşü]*(?:am[ıi]yorum|em[ıi]yorum|amam|emem)\b|"
@@ -328,6 +342,7 @@ def mesaj_dogrula(ham, sablon, kaynak):
     m = re.sub(r"\b([A-ZÇĞİÖŞÜ])([A-ZÇĞİÖŞÜ]+)([a-zçğıöşü]+)\b",
                lambda k: k.group(1) + k.group(2).replace("I", "ı").replace("İ", "i").lower()
                + k.group(3), m)
+    m = buyuk_harfi_duzelt(m)
     # Hitap yalnızca "Merhaba," olur; model yine de ilanı verenin adını yazarsa ad çıkarılır.
     m = re.sub(r"^(?:Merhaba|Sayın)\b(?![^,\n]*\bilan)[^,\n]{0,80},(?:\s*[Mm]erhaba,)?",
                "Merhaba,", m)
@@ -340,6 +355,8 @@ def mesaj_dogrula(ham, sablon, kaynak):
         return None, "bağlantı ya da e-posta var"
     if EMOJI.search(m):
         return None, "emoji var"
+    if m.endswith(sablon.split("{ilan_basligi}")[-1].strip()):
+        return None, "hazır mesajın aynısı, bu ilana göre başka cümlelerle yazılmalı"
     if "?" not in m:
         return None, "büroda çalışıp çalışamayacağını sormuyor"
     eleyen = ELEYEN.search(m)
@@ -698,7 +715,7 @@ def iletisim_bul(ilan):
 
 def hazir_metin(sablon, ilan):
     # Başlığın sonundaki nokta ve benzeri işaretler atılır, yoksa cümlenin ortasında kalırdı.
-    baslik = re.sub(r"[\s.,;:!]+$", "", ilan.get("baslik") or "")
+    baslik = buyuk_harfi_duzelt(re.sub(r"[\s.,;:!]+$", "", ilan.get("baslik") or ""))
     return re.sub(r" {2,}", " ", sablon.replace("{ilan_basligi}", baslik)).strip()
 
 
