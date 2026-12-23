@@ -19,10 +19,12 @@ ve ertesi gün yeniden denenir.
 
 Kişiye özel başvuru mesajı (23 Aralık 2026'dan beri): Cep telefonu ya da e-postası olan her
 işveren ilanı için model, kullanıcının hazır mesajını ve profilini temel alarak o ilana göre
-uyarlanmış bir başvuru mesajı da yazar (MESAJ_TALIMATI). Mesaj denetimden geçmezse (profilde
-olmayan bir sayı ya da iddia, hazır mesajdaki adların eksik olması, bağlantı, emoji, cinsiyet
-varsayan hitap gibi) hazır mesaj olduğu gibi kullanılır. Ayarlar.json'da
-"yapay_zeka.kisisel_mesaj": false ile kapatılabilir.
+uyarlanmış bir başvuru mesajı da yazar (MESAJ_TALIMATI). Mesaj ilanı vereni ikna etmeye çalışır
+ve büroda çalışıp çalışamayacağını sorar. Denetimden geçmeyen mesaj, nedeni söylenerek modele
+yeniden yazdırılır; MESAJ_YAZMA_DENEMESI denemede de geçmezse (profilde olmayan bir sayı ya da
+iddia, hazır mesajdaki adların eksik olması, sorunun olmaması, bağlantı, emoji, cinsiyet varsayan
+hitap gibi) hazır mesaj olduğu gibi kullanılır. Ayarlar.json'da "yapay_zeka.kisisel_mesaj": false
+ile kapatılabilir.
 
 Kurulum (python3 BaroIlanTakibi.py --kur): macOS'ta ve Linux'ta tek komutla yapılır. Komut
 sistemi denetler, ayar dosyasını birkaç soruyla oluşturur, uv ile ModelOrtami'yi kurar (uv
@@ -189,7 +191,8 @@ EPOSTA_SIFRE_DOSYASI = KLASOR / "EpostaSifresi"  # yalnızca Linux'ta kullanıl�
 EPOSTA_BAGLA_KOMUTU = f'python3 "{Path(__file__).resolve()}" --eposta-bagla'
 MODEL_PYTHON = KLASOR / "ModelOrtami" / "bin" / "python"  # yapay_zeka.python verilmezse
 MODEL_YUKLEME_SN = 600   # modelin yüklenip ilk yanıtı vermesi için en fazla
-ILAN_ANALIZ_SN = 300     # bir ilanın değerlendirilmesi için en fazla (genellikle 1 dakika)
+ILAN_ANALIZ_SN = 600     # bir ilanın değerlendirilip mesajının yazılması için en fazla
+MESAJ_YAZMA_DENEMESI = 3  # denetimden geçmeyen başvuru mesajı en fazla kaç kez yazdırılır
 MESAJ_EN_UZUN = 900      # yapay zekanın yazdığı başvuru mesajı için en fazla karakter
 
 # Kurulum (--kur). Model ortamının paketleri 23 Aralık 2026'da bu sürümlerle denendi.
@@ -245,7 +248,8 @@ Yalnızca ilanda yazanı kullan: ilanda olmayan bir şartı, ilçeyi ya da çal�
 
 # Başvuru mesajı talimatı. {profil} ana süreçte, {hazir_mesaj} (kullanıcının o ilanın başlığıyla
 # doldurulmuş hazır mesajı) alt süreçte her ilan için yerine konur. Modelin yazdığı mesaj
-# mesaj_dogrula() ile denetlenir; geçmezse hazır mesaj olduğu gibi kullanılır.
+# mesaj_dogrula() ile denetlenir; geçmezse nedeni söylenerek yeniden yazdırılır, yine olmazsa hazır
+# mesaj olduğu gibi kullanılır.
 MESAJ_TALIMATI = """Bir iş ilanına, aşağıdaki kişi adına ilanı verene WhatsApp'tan gönderilecek bir başvuru mesajı yazıyorsun. Yalnızca mesajın metnini yaz; açıklama, başlık ya da tırnak ekleme.
 
 Kişi:
@@ -256,12 +260,17 @@ Kişinin kendi hazır mesajı:
 
 Kurallar:
 - Mesajı hazır mesajı temel alarak bu ilana göre yaz. Hazır mesajdaki adları (kişinin adı, okulu, baro ve benzerleri) ve bilgileri aynen koru.
+- Amaç ilanı vereni ikna etmektir: kişi hangi ilan olursa olsun bu büroda çalışmak istiyor. Mesaj istekli, kendinden emin ve içten olsun; ilanda aranan işe değin ve büronun neden bu kişiyle görüşmesi gerektiğini kişinin gerçek bilgileriyle anlat (hukuk öğrencisi olması ve öğrenme isteği gibi).
+- Mesajda mutlaka açık bir soru olsun: büroda çalışıp çalışamayacağını sor (örneğin "Büronuzda çalışabilir miyim?").
+- "Uygun değilim", "şartları karşılamıyorum", "maalesef" gibi kişiyi baştan eleyen ifadeler kullanma ve özür dileme.
 - İlanın kişiye uygunluğu sana ilanla birlikte verilir:
-  * "uygun" ya da "belki uygun" ise kişi bu işe başvuruyor: ilandaki işe başvurduğunu açıkça yaz, başka bir iş sorma. Bu işler mezuniyet istemediği için mezuniyetten ve avukatlık stajından söz etme.
-  * İlan deneyim istiyorsa ve kişinin deneyimi yukarıda yazmıyorsa deneyimi varmış gibi yazma; deneyimi olmadığını en fazla kısa bir ifadeyle belirt ve yine de bu işe başvurmak istediğini söyle.
-  * "uygun değil" ise nedenini tek cümleyle dürüstçe belirt (örneğin henüz mezun olmadığı için avukat ya da stajyer avukat olarak çalışamayacağını) ve büroda kendisine uygun başka bir iş olup olmadığını sor.
+  * "uygun" ya da "belki uygun" ise ilandaki işe başvurduğunu yaz ve bu işte çalışıp çalışamayacağını sor. Mezuniyetten ve avukatlık stajından söz etme.
+  * "uygun değil" ise (örneğin avukat ya da stajyer avukat aranıyorsa) kişi o unvanla çalışamaz; bunu gizleme ama bir engel gibi de anlatma: kişinin yukarıda yazan durumunu (örneğin hâlâ öğrenci olduğunu) söyle ve aynı büroda dosya takibi, kâtiplik, sekreterlik ya da asistanlık gibi bir görevle yükü hafifletmek için çalışıp çalışamayacağını sor.
+  * İlan deneyim istiyorsa ve kişinin deneyimi yukarıda yazmıyorsa deneyimi varmış gibi yazma; işi hızla öğrenmek istediğini söylemen yeterlidir.
 - Kişi hakkında yalnızca yukarıda yazanları kullan. Kişinin nerede yaşadığını yazma. Tam ya da yarı zamanlı çalışabileceğini, deneyimini, becerilerini, kişilik özelliklerini ve bildiği programları uydurma; ilandaki bir şartı kişi karşılıyormuş gibi yazma.
-- İlanı verene "Merhaba" ya da "Sayın" ve ilandaki adıyla hitap et; "Bey" ya da "Hanım" yazma, cinsiyet varsayma. Tamamı büyük harfle yazılmış adları ve başlıkları olağan yazımla yaz (örneğin "AKSOY HUKUK BÜROSU" yerine "Aksoy Hukuk Bürosu").
+- Kişinin bir konuya hâkim, bir işte yetkin ya da deneyimli olduğunu yazma; bunun yerine çalışma ve öğrenme isteğini anlat.
+- Mesaja yalnızca "Merhaba," diye başla. İlanı verenin ya da büronun adını hiç yazma, "Sayın", "Bey" ya da "Hanım" deme; "büronuz" demen yeterlidir. Tamamı büyük harfle yazılmış ilan başlıklarını olağan yazımla yaz (örneğin "KATİP ARANIYOR" yerine "kâtip").
+- Özgeçmişten, CV'den ya da belge göndermekten söz etme.
 - Resmî ve saygılı Türkçe; 3 ile 6 cümle, en fazla 600 karakter. Emoji, bağlantı ve madde işareti kullanma."""
 
 TURLER = ("Isveren", "Aday", "GiderOrtagi")
@@ -307,12 +316,20 @@ def mesaj_dogrula(ham, sablon, kaynak):
     m = re.sub(r"\b([A-ZÇĞİÖŞÜ])([A-ZÇĞİÖŞÜ]+)([a-zçğıöşü]+)\b",
                lambda k: k.group(1) + k.group(2).replace("I", "ı").replace("İ", "i").lower()
                + k.group(3), m)
+    # Hitap yalnızca "Merhaba," olur; model yine de ilanı verenin adını yazarsa ad çıkarılır.
+    m = re.sub(r"^(?:Merhaba|Sayın)\b(?![^,\n]*\bilan)[^,\n]{0,80},(?:\s*[Mm]erhaba,)?",
+               "Merhaba,", m)
+    # Hazır mesaj özgeçmişten söz etmiyorsa modelin eklediği özgeçmiş cümlesi çıkarılır.
+    if not re.search(r"özgeçmiş|\bCV", sablon, re.IGNORECASE):
+        m = re.sub(r"[^.!?\n]*\b(?:[Öö]zgeçmiş|CV)[^.!?\n]*[.!?]", "", m).strip()
     if not 80 <= len(m) <= MESAJ_EN_UZUN:
         return None, f"uzunluk {len(m)} karakter"
     if re.search(r"https?://|www\.|@", m):
         return None, "bağlantı ya da e-posta var"
     if EMOJI.search(m):
         return None, "emoji var"
+    if "?" not in m or re.search(r"\buygun değilim|karşılamıyorum|karşılayamıyorum|\bmaalesef\b", m, re.I):
+        return None, "çalışma isteğini sormuyor ya da kişiyi baştan eliyor"
     if re.search(r"\b(Bey|Hanım)\b", m):
         return None, "cinsiyet varsayan hitap var"
     if re.search(r"\bek(te|teki|tedir|li|lidir|imde|imdeki)\b", m, re.IGNORECASE):
@@ -384,21 +401,35 @@ def analiz_calistir():
     sampler = make_sampler(temp=0.0)  # aynı ilana her seferinde aynı yanıt
     cikti.write(json.dumps({"yuklendi": True}) + "\n")
     cikti.flush()
-    def yanit(talimat, kullanici, en_fazla):
-        mesajlar = [{"role": "system", "content": talimat}, {"role": "user", "content": kullanici}]
+
+    def yanit(mesajlar, en_fazla):
         # Düşünme kapalıdır: model doğrudan yanıtı yazar.
         prompt = tokenizer.apply_chat_template(mesajlar, add_generation_prompt=True,
                                                enable_thinking=False)
         return generate(model, tokenizer, prompt=prompt, max_tokens=en_fazla, sampler=sampler)
 
     for ilan in istek["ilanlar"]:
-        satir = {"anahtar": ilan["anahtar"], "ham": yanit(istek["talimat"], ilan_metni(ilan), 500)}
+        satir = {"anahtar": ilan["anahtar"], "ham": yanit(
+            [{"role": "system", "content": istek["talimat"]},
+             {"role": "user", "content": ilan_metni(ilan)}], 500)}
         s = analiz_dogrula(json_nesnesi_bul(satir["ham"]))
         if ilan.get("hazir") and istek.get("mesaj_talimati") and s and s["tur"] == "Isveren":
             talimat = istek["mesaj_talimati"].replace("{hazir_mesaj}", ilan["hazir"])
             kullanici = (ilan_metni(ilan) + f'\nBu ilanın kişiye uygunluğu: '
                          f'{UYGUNLUK_MODELE[s["uygunluk"]]}. {s["gerekce"]}')
-            satir["mesaj_ham"] = yanit(talimat, kullanici, 400)
+            konusma = [{"role": "system", "content": talimat}, {"role": "user", "content": kullanici}]
+            kaynak = "\n".join((ilan["hazir"], istek["profil"], ilan_metni(ilan)))
+            # Denetimden geçmeyen mesaj, nedeni söylenerek modele yeniden yazdırılır.
+            for deneme in range(MESAJ_YAZMA_DENEMESI):
+                satir["mesaj_ham"] = yanit(konusma, 400)
+                neden = mesaj_dogrula(satir["mesaj_ham"], istek["sablon"], kaynak)[1]
+                if neden is None:
+                    break
+                satir.setdefault("mesaj_redleri", []).append(neden)
+                konusma += [{"role": "assistant", "content": satir["mesaj_ham"]},
+                            {"role": "user", "content": f"Bu mesaj kullanılamaz: {neden}. Bu sorunu "
+                             "gidererek ve bütün kurallara uyarak mesajı baştan yaz. Yalnızca "
+                             "mesajın metnini yaz."}]
         cikti.write(json.dumps(satir, ensure_ascii=False) + "\n")
         cikti.flush()
     return 0
@@ -424,6 +455,7 @@ def ilanlari_analiz_et(ilanlar, ayarlar):
              if sablon and yz.get("kisisel_mesaj", True) is not False and mesaj_gerekli_mi(x, kayit)}
     istek = {"model": model, "surum": yz.get("surum"), "talimat": TALIMAT.replace("{profil}", profil),
              "mesaj_talimati": MESAJ_TALIMATI.replace("{profil}", profil),
+             "profil": profil, "sablon": sablon,
              "ilanlar": [dict({k: x.get(k, "") for k in ("anahtar", "veren", "baslik", "detay")},
                               hazir=hazir.get(x["anahtar"], "")) for x in ilanlar]}
     metinler = {x["anahtar"]: ilan_metni(x) for x in ilanlar}
@@ -469,11 +501,14 @@ def ilanlari_analiz_et(ilanlar, ayarlar):
                     if s["tur"] == "Isveren" and v.get("mesaj_ham") and v["anahtar"] in hazir:
                         kaynak = "\n".join((hazir[v["anahtar"]], profil, metinler[v["anahtar"]]))
                         mesaj, neden = mesaj_dogrula(v["mesaj_ham"], sablon, kaynak)
+                        redler = "; ".join(map(str, v.get("mesaj_redleri") or []))
                         if mesaj:
                             s["mesaj"] = mesaj
+                            if redler:
+                                gunluk(f"yapay zeka başvuru mesajını yeniden yazdı ({redler})")
                         else:
                             gunluk(f"yapay zekanın yazdığı başvuru mesajı denetimden geçmedi "
-                                   f"({neden}); hazır mesaj kullanılacak")
+                                   f"({redler or neden}); hazır mesaj kullanılacak")
             if hata is None:
                 try:
                     p.wait(timeout=60)
@@ -1324,7 +1359,7 @@ def eposta_sifresi_yaz(adres, sifre):
 
 
 def eposta_metni(metin, ek_var):
-    # Özgeçmiş ekliyse "özgeçmişimi iletebilirim" cümlesinin yerine ekte olduğu yazılır.
+    # Özgeçmiş ekliyse ekte olduğu yazılır; mesajda bir özgeçmiş cümlesi varsa onun yerine geçer.
     if not ek_var:
         return metin
     cumle = "Özgeçmişimi ekte bulabilirsiniz."

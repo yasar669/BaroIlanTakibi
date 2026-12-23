@@ -199,21 +199,32 @@ değerlendirtir ve bitince kapatır; model bellekte sürekli durmaz.
 ## Kişiye özel başvuru mesajı
 
 Model, cep telefonu ya da e-postası olan her yeni işveren ilanı için hazır mesajınızı o ilana
-göre uyarlar: ilanın aradığı işe değinir ve profilinizde o işe uyan yanınızı öne çıkarır.
-Şartlarını karşılamadığınız bir ilanda (örneğin mezuniyet isteyen bir avukat ilanında) bunu
-dürüstçe belirtir ve büroda size uygun başka bir iş olup olmadığını sorar. Bu mesaj hem
-dokunarak açtığınız bağlantıda hem de otomatik başvuruda kullanılır. Mesajı model
+göre uyarlar. Amaç ilanı vereni ikna etmektir: mesaj ilanın aradığı işe değinir, sizi
+profilinizdeki bilgilerle anlatır ve büroda çalışıp çalışamayacağınızı açıkça sorar.
+
+- Size uygun ya da belki uygun bir ilanda doğrudan o işe başvurur.
+- Şartlarını karşılamadığınız bir ilanda (örneğin mezuniyet isteyen bir avukat ilanında)
+  "uygun değilim" demez; durumunuzu gizlemeden söyler ve aynı büroda dosya takibi, kâtiplik ya
+  da asistanlık gibi bir görevde çalışıp çalışamayacağınızı sorar.
+
+Mesaj yalnızca "Merhaba," diye başlar, ilanı verenin adı yazılmaz. Hazır mesajınız özgeçmişten
+söz etmiyorsa modelin mesajı da etmez.
+
+Bu mesaj hem dokunarak açtığınız bağlantıda hem de otomatik başvuruda kullanılır. Mesajı model
 yazdığından her ilanda farklıdır; rastgelelik kapalı olduğu için aynı ilana her seferinde
 aynı mesajı yazar. Mesaj yazmak ilan başına yaklaşık bir dakika daha sürer.
 
-Modelin kendinden bilgi eklememesi için her mesaj kullanılmadan önce denetlenir. Mesaj şu
-durumlardan birinde reddedilir ve yerine hazır mesajınız olduğu gibi kullanılır:
+Modelin kendinden bilgi eklememesi için her mesaj kullanılmadan önce denetlenir. Mesaj aşağıdaki
+durumlardan birinde reddedilir ve nedeni söylenerek modele yeniden yazdırılır. Üç denemede de
+geçmezse yerine hazır mesajınız olduğu gibi kullanılır:
 
 - Hazır mesajınızda, profilinizde ya da ilanda geçmeyen bir sayı içeriyorsa (uydurma bir
   telefon numarası, yıl ya da süre gibi).
 - Hazır mesajınızdaki adlardan (adınız, okulunuz, baro gibi) biri eksikse.
 - Profilinizde ya da hazır mesajınızda geçmeyen bir iddia taşıyorsa ("deneyimliyim",
   "çalıştım", "hakimim" gibi).
+- Çalışma isteğini soru olarak sormuyorsa ya da "uygun değilim", "maalesef" gibi sizi baştan
+  eleyen bir ifade içeriyorsa.
 - Bağlantı, e-posta adresi ya da emoji içeriyorsa, "Bey" ya da "Hanım" diye cinsiyet
   varsayarak hitap ediyorsa ya da çok kısa veya çok uzunsa.
 
@@ -228,7 +239,8 @@ ilanı verene WhatsApp'tan kendisi gönderir. Varsayılan `"kapali"`dır; bu dur
 ilanı verenlere hiçbir mesaj göndermez ve yalnızca dokunarak açacağınız bağlantıyı verir.
 
 - `"hepsi"`: cep telefonu olan her işveren ilanına gönderir. `"uygunlar"`: yalnızca modelin
-  "uygun" ya da "belki" dediği ilanlara gönderir.
+  "uygun" ya da "belki" dediği ilanlara gönderir. Bu ayar yalnızca kime gönderileceğini
+  belirler; aynı ilana yazılan mesaj ikisinde de aynıdır.
 - Her numaraya en fazla bir kez gönderilir. Aynı büronun ikinci ilanına ikinci mesaj gitmez.
 - Mesajlar yalnızca hafta içi 09.00-18.00 arasında gider. Sabah 05.00'teki kontrolde
   bulunan ilanlar sıraya alınır; mesajınızda "Otomatik başvuru: ... gönderilecek" yazar.
@@ -266,7 +278,7 @@ oluşturulur. Komut yalnızca size bir deneme e-postası gönderir ve ancak o gi
   ilanda e-posta da varsa başvuru e-postayla gönderilir.
 - Saatler, günde en fazla 5 başvuru sınırı ve "her adrese bir kez" kuralı WhatsApp ile ortaktır.
 - Özgeçmiş, betiğin klasörüne `Ozgecmis.pdf` olarak kopyalanır ve her başvuruya eklenir;
-  mesajdaki özgeçmiş cümlesi "Özgeçmişimi ekte bulabilirsiniz." olur. Eklemekten vazgeçmek için
+  mesaja "Özgeçmişimi ekte bulabilirsiniz." cümlesi yazılır. Eklemekten vazgeçmek için
   dosyayı silin.
 - Uygulama şifresi `Ayarlar.json`'a yazılmaz: macOS'ta Anahtar Zinciri'nde, Linux'ta yalnızca
   sizin okuyabildiğiniz `EpostaSifresi` dosyasında durur.
