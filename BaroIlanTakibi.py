@@ -51,9 +51,10 @@ cihazlar" listesinden çıkarılırsa) bir kez, QR kodu telefonla okutularak kur
 (--whatsapp-bagla). QR kodu ekranda açılan bir pencerede gösterilir; ekran yoksa (ekransız
 Linux) ya da --terminal verilirse pencere açılmaz, QR kodu terminale çizilir. Oturum yokken
 betik WhatsApp'ı saatte bir dener ve durumu günde bir kez masaüstü bildirimiyle haber verir.
-Enter'dan sonra mesajın yazı kutusundan çıkıp sohbette saat simgesi olmadan (sunucuya
-ulaşmış olarak) göründüğüne bakılır; mesaj kutuda duruyorsa gönderildi sayılmaz ve
-yeniden denenir. Mesaj gittikten sonra sohbet okunmadı olarak işaretlenir, böylece
+Enter'dan sonra mesajın yazı kutusundan çıkıp sohbette Gönderildi, İletildi ya da Okundu
+işaretiyle göründüğüne bakılır; mesaj kutuda duruyorsa gönderildi sayılmaz ve yeniden
+denenir. Kutudan çıktığı hâlde işaret görülemezse sonuç tahmin edilmez: sohbet yeniden açılıp
+mesaja bakılır, oradaysa gönderildi sayılır, ayrı kontrollerde bulunamazsa yeniden gönderilir. Mesaj gittikten sonra sohbet okunmadı olarak işaretlenir, böylece
 telefonda sohbetin yanında yeşil nokta görünür.
 
 Hazır mesaj (23 Aralık 2026'dan beri): Ayarlar.json'da "hazir_mesaj" varsa mesajdaki her
@@ -83,7 +84,7 @@ e-postaya çevrilir. Saatler, günlük sınır ve "her adrese bir kez" kuralı W
 Gmail'e hesabın parolasıyla değil, Google'ın verdiği uygulama şifresiyle girilir; şifre
 macOS'ta Anahtar Zinciri'nde, Linux'ta yalnızca kullanıcının okuyabildiği EpostaSifresi
 dosyasında durur. Klasörde Ozgecmis.pdf varsa e-postaya eklenir. Bağlantı gönderim sırasında
-koparsa aynı e-posta iki kez gitmesin diye yeniden denenmez, durum kullanıcıya bildirilir.
+koparsa Gmail'in Gönderilmiş klasöründe o e-posta aranır; yoksa yeniden gönderilir.
 
 Zamanlama (16 Aralık 2026'da yeniden düzenlendi): macOS'ta launchd, Linux'ta systemd
 zamanlayıcısı bu betiği saat 05.00'te, açılışta ve ayrıca her 15 dakikada bir başlatır.
@@ -110,6 +111,7 @@ import fcntl
 import getpass
 import hashlib
 import html
+import imaplib
 import io
 import json
 import os
@@ -152,14 +154,21 @@ BAGLANDI_BEKLEME_SN = 60   # sohbet listesi göründükten sonra pencerenin aç�
 OTURUM_YOK_BEKLEME_DK = 60  # oturum yokken WhatsApp bu kadar dakikada bir denenir
 BASVURU_SAATLERI = (9, 18)   # otomatik başvuru hafta içi bu saatler arasında gönderilir
 GUNLUK_BASVURU_SINIRI = 5    # bir günde gönderilecek en fazla otomatik başvuru
-BASVURU_DENEME_SINIRI = 3    # gönderilemeyen başvuru bu kadar denemeden sonra bırakılır
+BASVURU_DENEME_SINIRI = 8    # gönderilemeyen başvuru bu kadar denemeden sonra bırakılır
 BASVURU_KAPSAMLARI = ("hepsi", "uygunlar")
 OTURUM_YOK = "WhatsApp Web oturumu açık değil (QR kodu bir kez telefonla okutulmalı)"
 GITMEDI = "Enter'a basıldı ama mesaj gitmedi, WhatsApp Web'in yazı kutusunda duruyor"
 NUMARA_YOK = "numara WhatsApp'ta kayıtlı değil"
 
+WHATSAPP_BELIRSIZ = "yazı kutusu boşaldı ama mesajın sunucuya ulaştığı görülemedi"
+MESAJ_YUKLEME_SN = 40      # sohbet açıldıktan sonra eski mesajların görünmesi için en fazla
+DOGRULAMA_SURESI_SN = 90   # gidip gitmediği bilinmeyen mesajın sohbette aranacağı süre
+YOK_KONTROL_SAYISI = {"yok": 2, "bos": 4}  # mesajın gitmediğine bu kadar ayrı kontrolde karar verilir
+BEKLEYEN_KONTROL_SINIRI = 8  # WhatsApp mesajı bu kadar kontrolde iletmezse gönderilemedi sayılır
 EPOSTA_SUNUCUSU = ("smtp.gmail.com", 465)
+EPOSTA_OKUMA_SUNUCUSU = ("imap.gmail.com", 993)  # yalnızca Gönderilmiş klasörüne bakmak için
 EPOSTA_ANAHTARI = "BaroIlanTakibi-eposta"  # uygulama şifresinin Anahtar Zinciri'ndeki adı
+EPOSTA_KONTROL_SN = 10       # gönderilenin Gönderilmiş klasörüne düşmesi için beklenen süre
 EPOSTA_BEKLEME_DK = 60       # Gmail girişi reddedilirse bu kadar dakikada bir denenir
 OZGECMIS_EN_BUYUK_MB = 10
 EPOSTA_GIRIS_YOK = "Gmail girişi yapılamadı (uygulama şifresi yok ya da geçersiz)"
@@ -1002,17 +1011,27 @@ class Chrome:
 
 # ---------------------------------------------------------------- WhatsApp Web
 
-# Sayfanın o anki durumunu tek seferde okur. Seçiciler WhatsApp Web'in yıllardır değişmeyen
-# kimliklerine dayanır (#main, #pane-side, footer'daki yazı kutusu, gönderilen mesajlarda
-# "true_" ile başlayan data-id, bekleyen mesajdaki saat simgesi msg-time).
+# Sayfanın o anki durumunu tek seferde okur: #main, #pane-side, footer'daki yazı kutusu ve
+# data-id taşıyan son mesaj satırları. WhatsApp Web Aralık 2026'da mesaj kimliklerinin "true_"
+# önekini ve simgelerin data-icon özniteliğini kaldırdı; bu yüzden bir mesajın gittiği, yalnızca
+# gönderilen mesajlarda bulunan durum etiketinden (Gönderildi, İletildi, Okundu) anlaşılır.
 DURUM_JS = r"""(() => {
   const q = s => document.querySelector(s);
   const yazi = e => e ? (e.innerText || '').replace(/[‎‏]/g, '').trim() : '';
   const kutu = q('#main footer [contenteditable="true"]')
             || q('footer [contenteditable="true"][role="textbox"]');
-  const giden = [...document.querySelectorAll('#main [data-id^="true_"], #main .message-out')];
-  const son = giden[giden.length - 1];
-  const sonKimlik = son ? ((son.closest('[data-id]') || son).getAttribute('data-id') || '') : '';
+  const gitti = ['gönderildi', 'iletildi', 'teslim edildi', 'okundu', 'oynatıldı',
+                 'sent', 'delivered', 'read', 'played'];
+  const bekleyen = ['beklemede', 'bekliyor', 'pending'];
+  const etiketler = e => [...e.querySelectorAll('[aria-label]')].map(
+    x => x.getAttribute('aria-label').trim().toLocaleLowerCase('tr'));
+  const mesajlar = [...document.querySelectorAll('#main [data-id]')].slice(-12).map(e => ({
+    kimlik: e.getAttribute('data-id'),
+    yazi: yazi(e).slice(0, 2000),
+    gitti: etiketler(e).some(x => gitti.includes(x)),
+    bekliyor: etiketler(e).some(x => bekleyen.includes(x))
+  }));
+  const panel = q('#main [data-testid="conversation-panel-messages"]');
   const pencere = q('[role="dialog"]') || q('[data-animate-modal-popup="true"]');
   const baslik = q('#main header span[dir="auto"][title]') || q('#main header span[dir="auto"]');
   let durum = 'yukleniyor';
@@ -1026,10 +1045,8 @@ DURUM_JS = r"""(() => {
   return {
     durum,
     kutu: kutu ? yazi(kutu) : null,
-    son_giden: son ? yazi(son).slice(0, 600) : '',
-    son_kimlik: sonKimlik,
-    bekliyor: son ? !!son.querySelector('[data-icon="msg-time"], [aria-label*="Beklemede"], '
-                                        + '[aria-label*="Pending"]') : false,
+    mesajlar,
+    govde: (panel ? yazi(panel) : yazi(q('#main')).replace(yazi(q('#main footer')), '')).slice(-30000),
     pencere: yazi(pencere).slice(0, 200),
     baslik: baslik ? (baslik.getAttribute('title') || yazi(baslik)) : ''
   };
@@ -1049,7 +1066,9 @@ KUTUYA_ODAKLAN_JS = r"""(() => {
 GONDER_DUGMESI_JS = r"""(() => {
   const i = document.querySelector('#main footer [data-icon="wds-ic-send-filled"], '
                                    + '#main footer [data-icon="send"]');
-  const b = (i && i.closest('button, [role="button"]'))
+  const s = [...document.querySelectorAll('#main footer svg title')]
+              .find(x => /ic-send/.test(x.textContent));
+  const b = ((i || s) && (i || s).closest('button, [role="button"]'))
          || document.querySelector('#main footer button[aria-label="Gönder"], '
                                    + '#main footer button[aria-label="Send"]');
   if (!b) return null;
@@ -1093,6 +1112,18 @@ def sade(s):
     # WhatsApp kalın yazı yıldızlarını biçime çevirir; karşılaştırma yıldızsız ve tek
     # boşluklu metin üzerinde yapılır.
     return re.sub(r"\s+", " ", (s or "").replace("*", "")).strip()
+
+
+def yeni_mesaj_bul(d, baslangic, onceki_kimlikler):
+    # Gönderilen mesajın sohbetteki satırı. Karşı taraf hemen otomatik yanıt vermiş olabileceği
+    # için yalnızca son satıra değil, son satırların hepsine bakılır.
+    return next((m for m in reversed(d.get("mesajlar") or [])
+                 if m["kimlik"] not in onceki_kimlikler and baslangic in sade(m["yazi"])), None)
+
+
+def mesaj_basi(metin):
+    # Uzun mesajlar sohbette kısaltılarak gösterildiği için yalnızca başı karşılaştırılır.
+    return sade(metin.splitlines()[0])[:120]
 
 
 def okunmadi_isaretle(c, baslik):
@@ -1185,7 +1216,10 @@ def whatsapp_gonder(numara, metin):
     if not kendi or re.sub(r"\D", "", str(numara)) != kendi:
         return ("gönderim durduruldu: numara Ayarlar.json'daki kendi numaran değil "
                 "(ilanı verenlere yalnızca otomatik başvuru sırasındaki mesajlar gider)")
-    return whatsapp_web_gonder(kendi, metin, okunmadi=True)
+    hata = whatsapp_web_gonder(kendi, metin, okunmadi=True)
+    if hata == WHATSAPP_BELIRSIZ and whatsapp_dogrula(kendi, metin) == "gitti":
+        return None
+    return hata
 
 
 def basvuru_gonder(cep, metin):
@@ -1198,8 +1232,60 @@ def basvuru_gonder(cep, metin):
     if (not re.fullmatch(r"905\d{9}", cep) or b.get("durum") != "bekliyor"
             or b.get("metin") != metin):
         return "gönderim durduruldu: numara gönderilmeyi bekleyen bir başvuruya ait değil"
+    kontrole_al("telefon", cep)
     # İlanı verenin sohbeti okunmadı olarak işaretlenmez; o işaret yalnızca kendi sohbet içindir.
-    return whatsapp_web_gonder(cep, metin, okunmadi=False)
+    hata = whatsapp_web_gonder(cep, metin, okunmadi=False)
+    if hata == WHATSAPP_BELIRSIZ and whatsapp_dogrula(cep, metin) == "gitti":
+        return None
+    return hata
+
+
+def kontrole_al(tur, deger, **ek):
+    # Gönderimden hemen önce diske "kontrol" yazılır. Bilgisayar tam gönderirken kapansa bile bir
+    # sonraki başlatma mesajı yeniden göndermek yerine önce gidip gitmediğine bakar.
+    kayit = baglanti_kaydi_oku()
+    kayit[tur][deger]["basvuru"].update(durum="kontrol", kontrol_sayisi=0, **ek)
+    json_yaz(BAGLANTI_VERILENLER, kayit)
+
+
+def whatsapp_dogrula(numara, metin):
+    """Sohbeti yeniden açıp mesajın orada olup olmadığına bakar; hiçbir şey yazmaz ve göndermez.
+    "gitti", "bekliyor" (sohbette ama sunucuya ulaşmamış), "yok", "bos" (sohbette hiç mesaj
+    görünmüyor) ya da bakılamadıysa None döndürür."""
+    basi, d = mesaj_basi(metin), {}
+    try:
+        c = Chrome(WHATSAPP_PROFILI)
+    except OSError:
+        return None
+    try:
+        c.sayfaya_baglan()
+        c.komut("Page.navigate", {"url": f"{WHATSAPP_WEB}send?phone={numara}"})
+        bitis = time.time() + SOHBET_SURESI_SN
+        while d.get("durum") != "sohbet":
+            if time.time() > bitis:
+                return None
+            time.sleep(2)
+            d = c.js(DURUM_JS) or {}
+        bitis = time.time() + DOGRULAMA_SURESI_SN
+        while time.time() < bitis:
+            time.sleep(2)
+            d = c.js(DURUM_JS) or {}
+            m = yeni_mesaj_bul(d, basi, ())
+            if m and m["gitti"]:
+                return "gitti"
+        if d.get("durum") != "sohbet":
+            return None
+        if m:
+            return "bekliyor" if m["bekliyor"] else "gitti"
+        # Sayfa yapısı değişip satırlar bulunamasa bile mesajın yazısı sohbette görünüyorsa mesaj
+        # yeniden gönderilmez.
+        if basi in sade(d.get("govde")):
+            return "gitti"
+        return "yok" if d.get("mesajlar") else "bos"
+    except (ConnectionError, TimeoutError, RuntimeError, OSError):
+        return None
+    finally:
+        c.kapat()
 
 
 # ---------------------------------------------------------------- e-posta
@@ -1246,7 +1332,35 @@ def eposta_metni(metin, ek_var):
     return re.sub(r"(^|\n) ", r"\1", yeni) if sayi else metin.rstrip() + "\n\n" + cumle
 
 
-def eposta_yolla(ayar, sifre, alici, konu, metin, ek=None):
+def eposta_kimligi(ayar):
+    return make_msgid(domain=ayar["gonderen"].split("@")[1])
+
+
+def eposta_dogrula(ayar, sifre, kimlik):
+    """E-postanın Gmail'in Gönderilmiş klasöründe olup olmadığına bakar: "gitti", "yok" ya da
+    bakılamadıysa None. Klasör salt okunur açılır ve yalnızca bu kimlik aranır."""
+    s = None
+    try:
+        s = imaplib.IMAP4_SSL(*EPOSTA_OKUMA_SUNUCUSU, ssl_context=ssl.create_default_context(),
+                              timeout=60)
+        s.login(ayar["gonderen"], sifre)
+        klasor = next((re.search(rb'"[^"]*" ("?.+"?)$', x).group(1) for x in s.list()[1]
+                       if x and rb"\Sent" in x), None)
+        if not klasor or s.select(klasor.decode("ascii"), readonly=True)[0] != "OK":
+            return None
+        durum, sonuc = s.search(None, "HEADER", "Message-ID", f'"{kimlik}"')
+        return None if durum != "OK" else "gitti" if sonuc and sonuc[0] else "yok"
+    except (imaplib.IMAP4.error, OSError, AttributeError):
+        return None
+    finally:
+        if s is not None:
+            try:
+                s.logout()
+            except (imaplib.IMAP4.error, OSError):
+                pass
+
+
+def eposta_yolla(ayar, sifre, alici, konu, metin, ek=None, kimlik=None):
     """E-postayı Gmail'in SMTP sunucusundan gönderir. Sunucu kabul ettiyse None, değilse
     nedenini döndürür. Doğrudan çağrılmaz: eposta_basvuru_gonder() ve eposta_bagla() alıcıyı
     denetledikten sonra çağırır."""
@@ -1255,7 +1369,7 @@ def eposta_yolla(ayar, sifre, alici, konu, metin, ek=None):
     m["To"] = alici
     m["Subject"] = re.sub(r"\s+", " ", konu).strip()[:150]
     m["Date"] = formatdate(localtime=True)
-    m["Message-ID"] = make_msgid(domain=ayar["gonderen"].split("@")[1])
+    m["Message-ID"] = kimlik or eposta_kimligi(ayar)
     m.set_content(metin)
     if ek:
         m.add_attachment(ek, maintype="application", subtype="pdf", filename="Ozgecmis.pdf")
@@ -1303,8 +1417,14 @@ def eposta_basvuru_gonder(adres, metin, baslik):
     except OSError as e:
         return None, f"özgeçmiş okunamadı ({e})"
     govde = eposta_metni(metin, bool(ek))
-    hata = eposta_yolla(ayar, sifre, adres, f"İş başvurusu: {baslik}", govde, ek)
-    return (None, hata) if hata else (govde + ("\n(Ek: özgeçmiş)" if ek else ""), None)
+    giden, kimlik = govde + ("\n(Ek: özgeçmiş)" if ek else ""), eposta_kimligi(ayar)
+    kontrole_al("eposta", adres, kimlik=kimlik, giden=giden)
+    hata = eposta_yolla(ayar, sifre, adres, f"İş başvurusu: {baslik}", govde, ek, kimlik)
+    if hata == EPOSTA_BELIRSIZ:
+        time.sleep(EPOSTA_KONTROL_SN)
+        if eposta_dogrula(ayar, sifre, kimlik) == "gitti":
+            hata = None
+    return (None, hata) if hata else (giden, None)
 
 
 def ozgecmis_al(yol):
@@ -1375,10 +1495,12 @@ def whatsapp_web_gonder(numara, metin, okunmadi):
 
     Ekranda pencere açılmaz, WhatsApp uygulaması açılmaz, kullanıcının işi bölünmez.
     Başarılıysa None, değilse nedenini döndürür. Mesaj, WhatsApp Web'in yazı kutusundan
-    çıkıp sohbette saat simgesi olmadan görününce gönderilmiş sayılır.
+    çıkıp sohbette Gönderildi, İletildi ya da Okundu işaretiyle görününce gönderilmiş sayılır.
+    Kutudan çıktığı hâlde bu görülemezse WHATSAPP_BELIRSIZ döner; mesaj yeniden gönderilmemelidir.
     """
     url = f"{WHATSAPP_WEB}send?phone={numara}&text={quote(metin, safe='')}"
-    ilk_satir = sade(metin.splitlines()[0])
+    ilk_satir = mesaj_basi(metin)
+    enter_basildi = False
     try:
         c = Chrome(WHATSAPP_PROFILI)
     except OSError as e:
@@ -1406,15 +1528,25 @@ def whatsapp_web_gonder(numara, metin, okunmadi):
                 if d.get("durum") == "sohbet":
                     return "sohbet açıldı ama mesaj yazı kutusuna gelmedi"
                 return f"WhatsApp Web {SOHBET_SURESI_SN} saniyede sohbeti açamadı"
-        onceki_kimlik = d.get("son_kimlik", "")
+        # Eski mesajlar yazı kutusundan sonra yüklenir; eski bir mesaj yenisi sanılmasın diye
+        # görünmeleri beklenir (boş bir sohbette süre dolunca devam edilir).
+        bitis = time.time() + MESAJ_YUKLEME_SN
+        while not d.get("mesajlar") and time.time() < bitis:
+            time.sleep(2)
+            d = c.js(DURUM_JS) or {}
+        time.sleep(3)
+        d = c.js(DURUM_JS) or {}
+        if ilk_satir not in sade(d.get("kutu")):
+            return "mesaj gönderilmeden önce yazı kutusundan kayboldu"
+        onceki_kimlikler = {m["kimlik"] for m in d.get("mesajlar") or []}
         baslik = d.get("baslik", "")
-        time.sleep(1)
 
         # 2) Enter'a basılır. Tuş doğrudan sayfaya gider, ekrana ya da klavyeye dokunmaz.
         c.js(KUTUYA_ODAKLAN_JS)
+        enter_basildi = True
         c.tus("Enter", 13, "\r")
         gonderme_zamani = time.time()
-        dugmeye_basildi = False
+        dugmeye_basildi, sonuc = False, None
         bitis = gonderme_zamani + GONDERIM_SURESI_SN
         while time.time() < bitis:
             time.sleep(1.5)
@@ -1427,29 +1559,28 @@ def whatsapp_web_gonder(numara, metin, okunmadi):
                         c.tikla(nokta)
                     dugmeye_basildi = True
                 continue
-            yeni = ilk_satir in sade(d.get("son_giden")) and (
-                not onceki_kimlik or d.get("son_kimlik") != onceki_kimlik)
-            if yeni and not d.get("bekliyor"):
+            yeni = yeni_mesaj_bul(d, ilk_satir, onceki_kimlikler)
+            if yeni and yeni["gitti"]:
                 break  # mesaj sohbette ve sunucuya ulaşmış
         else:
             if ilk_satir in sade(d.get("kutu")):
                 return GITMEDI
-            if ilk_satir in sade(d.get("son_giden")):
-                # Mesaj WhatsApp Web'in kuyruğunda; Chrome bir sonraki açılışında gönderir.
-                # Yeniden gönderilmez, yoksa aynı mesaj iki kez gidebilir.
-                gunluk("Mesaj sohbete düştü ama saat simgesi kalkmadı (sunucuya ulaşması "
-                       "gecikiyor); gönderildi sayıldı")
-            else:
-                gunluk("Gönderim doğrulanamadı (yazı kutusu boşaldı ama mesaj sohbette "
-                       "görülemedi); gönderildi sayıldı")
-                time.sleep(10)
+            # Mesaj WhatsApp Web'in kuyruğunda olabilir; Chrome bir sonraki açılışında gönderir.
+            # Yeniden gönderilmez, yoksa aynı mesaj iki kez gidebilir.
+            sonuc = WHATSAPP_BELIRSIZ
+            gunluk("Gönderim doğrulanamadı (" + ("mesaj sohbette ama gönderildi işareti görülmedi"
+                   if yeni_mesaj_bul(d, ilk_satir, onceki_kimlikler) else
+                   "yazı kutusu boşaldı ama mesaj sohbette görülemedi") + ")")
+            time.sleep(10)
         if okunmadi:
             okunmadi_isaretle(c, baslik)
             time.sleep(3)  # işaretin sunucuya ulaşması beklenir
         else:
             time.sleep(5)  # mesajın kuyruktan sunucuya ulaşması için kısa bir süre
-        return None
+        return sonuc
     except (ConnectionError, TimeoutError, RuntimeError, OSError) as e:
+        if enter_basildi and not okunmadi:
+            return WHATSAPP_BELIRSIZ  # mesaj gitmiş olabilir; ilanı verene ikinci kez yazılmaz
         return f"WhatsApp Web ile gönderim yarıda kaldı ({e})"
     finally:
         c.kapat()
@@ -2047,7 +2178,25 @@ def bekleyen_whatsapp(durum, ayarlar, simdi):
         return
     # Mesaj kaybolmaz: gönderilemezse bekleyen olarak kalır, ertesi günün kontrolü
     # gönderilmemiş ilanları yeni mesaja da ekler.
-    hata = whatsapp_gonder(numara, bekleyen["metin"])
+    if bekleyen.get("kontrol"):
+        # Önceki gönderimin sonucu bilinmiyor: önce sohbete bakılır, yoksa yeniden gönderilir.
+        sonuc = whatsapp_dogrula(numara, bekleyen["metin"])
+        bekleyen["kontrol"] += 1
+        if sonuc == "gitti":
+            hata = None
+        elif bekleyen["kontrol"] > YOK_KONTROL_SAYISI.get(sonuc, 10 ** 6):
+            bekleyen.pop("kontrol")
+            hata = whatsapp_gonder(numara, bekleyen["metin"])
+        else:
+            kaydet(durum)
+            return
+    else:
+        hata = whatsapp_gonder(numara, bekleyen["metin"])
+    if hata == WHATSAPP_BELIRSIZ:
+        bekleyen["kontrol"] = 1
+        kaydet(durum)
+        gunluk("WhatsApp mesajının gidip gitmediği bir sonraki başlatmada kontrol edilecek")
+        return
     if hata:
         # Mesaj bekleyen olarak kalır ve bir sonraki başlatmada yeniden denenir. Aynı hata
         # günlüğe ve masaüstü bildirimine günde bir kez yazılır.
@@ -2071,6 +2220,8 @@ def bekleyen_whatsapp(durum, ayarlar, simdi):
         if k in durum["gorulen"]:
             durum["gorulen"][k]["gonderildi"] = True
     durum.pop("whatsapp_bekleyen")  # buraya yalnızca mesaj gerçekten gönderildiyse gelinir
+    for n in bekleyen.get("sonraki_notlar", []):
+        kendine_not_ekle(durum, n)
     durum.pop("son_whatsapp_hatasi", None)
     durum.pop("whatsapp_beklet", None)
     kaydet(durum)
@@ -2081,10 +2232,14 @@ def kendine_not_ekle(durum, metin):
     # Kendi sohbetine gidecek kısa bir notu bekleyen mesaja ekler; bekleyen mesaj yoksa yeni bir
     # mesaj olarak bekletir. Not bekleyen_whatsapp() ile gönderilir.
     bekleyen = durum.get("whatsapp_bekleyen")
-    if bekleyen:
+    if bekleyen and bekleyen.get("kontrol"):
+        # Mesaj gitmiş olabilir; not onun metnine eklenirse kaybolurdu, ardından gönderilir.
+        bekleyen.setdefault("sonraki_notlar", []).append(metin)
+    elif bekleyen:
         bekleyen["metin"] += "\n\n" + metin
+        bekleyen.setdefault("notlar", []).append(metin)
     else:
-        durum["whatsapp_bekleyen"] = {"metin": metin, "anahtarlar": []}
+        durum["whatsapp_bekleyen"] = {"metin": metin, "anahtarlar": [], "notlar": [metin]}
 
 
 def elle_gonderim(tur, deger, metin):
@@ -2106,15 +2261,68 @@ def eposta_sorununu_bildir(durum, hata, simdi):
     kaydet(durum)
 
 
+def bugunku_sayi(durum, simdi):
+    sayi = durum.get("basvuru_sayisi", {})
+    bugun = simdi.date().isoformat()
+    return sayi if sayi.get("tarih") == bugun else {"tarih": bugun, "sayi": 0}
+
+
+def basvurulari_dogrula(durum, ayarlar, simdi):
+    """Sonucu bilinmeyen (gönderilirken bağlantısı kopan ya da bilgisayarı kapanan) başvurulara
+    yeniden bakar. Mesaj oradaysa gönderildi sayılır; ayrı kontrollerde bulunamazsa sıraya geri
+    konur ve yeniden gönderilir. Karar verilene kadar kullanıcıya bir şey bildirilmez."""
+    kayit = baglanti_kaydi_oku()
+    for tur in ("telefon", "eposta"):
+        for deger, k in kayit[tur].items():
+            b = k.get("basvuru") or {}
+            if b.get("durum") != "kontrol":
+                continue
+            if tur == "telefon":
+                beklet = durum.get("whatsapp_beklet")
+                if beklet and simdi < datetime.fromisoformat(beklet):
+                    continue
+                sonuc = whatsapp_dogrula(deger, b["metin"])
+            else:
+                ayar = eposta_ayari(ayarlar)
+                sifre = eposta_sifresi_oku(ayar["gonderen"]) if ayar else ""
+                sonuc = eposta_dogrula(ayar, sifre, b["kimlik"]) if sifre else None
+            if sonuc is None:
+                continue  # şimdi bakılamadı; bir sonraki başlatmada yeniden bakılır
+            b["kontrol_sayisi"] = b.get("kontrol_sayisi", 0) + 1
+            if sonuc == "gitti":
+                basvuru_sonucunu_isle(durum, kayit, bugunku_sayi(durum, simdi), tur, deger, k,
+                                      b.get("giden") or b["metin"], None)
+            elif sonuc == "bekliyor" and b["kontrol_sayisi"] >= BEKLEYEN_KONTROL_SINIRI:
+                b["deneme"] = BASVURU_DENEME_SINIRI
+                basvuru_sonucunu_isle(durum, kayit, None, tur, deger, k, None,
+                                      "WhatsApp mesajı sunucuya iletmedi")
+            elif b["kontrol_sayisi"] >= YOK_KONTROL_SAYISI.get(sonuc, 10 ** 6):
+                b["durum"] = "bekliyor"
+                basvuru_sonucunu_isle(durum, kayit, None, tur, deger, k, None,
+                                      "mesaj gitmemiş, yeniden gönderilecek")
+            else:
+                json_yaz(BAGLANTI_VERILENLER, kayit)
+
+
 def basvurulari_gonder(durum, ayarlar, simdi):
     """Sırada bekleyen otomatik başvurulardan en eskisini WhatsApp'tan ya da e-postayla gönderir
     (her başlatmada en fazla bir tane). Yalnızca otomatik başvuru açıksa, hafta içi
     BASVURU_SAATLERI arasında ve günlük sınır dolmamışsa çalışır. Otomatik başvuru kapatılmışsa
     sırada bekleyenler iptal edilir ve kullanıcıya elle göndermesi için bildirilir."""
+    onceki_not = (durum.get("whatsapp_bekleyen") or {}).get("metin")
+    basvurulari_dogrula(durum, ayarlar, simdi)
+    siradakini_gonder(durum, ayarlar, simdi)
+    if (durum.get("whatsapp_bekleyen") or {}).get("metin") != onceki_not:
+        bekleyen_whatsapp(durum, ayarlar, simdi)  # yeni eklenen not hemen gönderilir
+
+
+def siradakini_gonder(durum, ayarlar, simdi):
     kayit = baglanti_kaydi_oku()
+    # Daha az denenmiş olan öne geçer: gönderilemeyen bir başvuru ötekileri bekletmez.
     sira = sorted(((tur, deger, k) for tur in ("telefon", "eposta") for deger, k in kayit[tur].items()
                    if (k.get("basvuru") or {}).get("durum") == "bekliyor"),
-                  key=lambda x: x[2]["tarih"][6:] + x[2]["tarih"][3:5] + x[2]["tarih"][:2])
+                  key=lambda x: (x[2]["basvuru"].get("deneme", 0),
+                                 x[2]["tarih"][6:] + x[2]["tarih"][3:5] + x[2]["tarih"][:2]))
     if not sira:
         return
     if ayarlar.get("otomatik_basvuru") not in BASVURU_KAPSAMLARI:
@@ -2127,21 +2335,16 @@ def basvurulari_gonder(durum, ayarlar, simdi):
         kendine_not_ekle(durum, "\n".join(satirlar))
         kaydet(durum)
         gunluk(f"otomatik başvuru kapalı: sıradaki {len(sira)} başvuru iptal edildi")
-        bekleyen_whatsapp(durum, ayarlar, simdi)
         return
     bas, son = BASVURU_SAATLERI
     if simdi.weekday() >= 5 or not bas <= simdi.hour < son:
         return
-    bugun = simdi.date().isoformat()
-    gunluk_sayi = durum.get("basvuru_sayisi", {})
-    if gunluk_sayi.get("tarih") != bugun:
-        gunluk_sayi = {"tarih": bugun, "sayi": 0}
+    gunluk_sayi = bugunku_sayi(durum, simdi)
     if gunluk_sayi["sayi"] >= GUNLUK_BASVURU_SINIRI:
         return
     # WhatsApp ya da Gmail oturumu yoksa o yolun başvuruları bekler, öteki yolunkiler gider.
     kapali = {tur for tur, anahtar in (("telefon", "whatsapp_beklet"), ("eposta", "eposta_beklet"))
               if durum.get(anahtar) and simdi < datetime.fromisoformat(durum[anahtar])}
-    onceki_not = (durum.get("whatsapp_bekleyen") or {}).get("metin")
     for tur, deger, k in sira:
         if tur in kapali:
             continue
@@ -2151,20 +2354,24 @@ def basvurulari_gonder(durum, ayarlar, simdi):
             giden = b["metin"]
             if hata == OTURUM_YOK:
                 kapali.add(tur)  # başvuru sırada kalır; oturum bekleyen_whatsapp() ile bildirilir
+                json_yaz(BAGLANTI_VERILENLER, kayit)  # diskteki "kontrol" yeniden "bekliyor" olur
                 continue
         else:
             giden, hata = eposta_basvuru_gonder(deger, b["metin"], k["baslik"])
             if hata and hata.startswith((EPOSTA_GIRIS_YOK, EPOSTA_AG_YOK)):
                 kapali.add(tur)  # hiçbir şey gönderilmedi; başvuru deneme sayılmadan bekler
+                json_yaz(BAGLANTI_VERILENLER, kayit)
                 if hata == EPOSTA_GIRIS_YOK:
                     sonraki = datetime.now() + timedelta(minutes=EPOSTA_BEKLEME_DK)
                     durum["eposta_beklet"] = sonraki.isoformat(timespec="seconds")
                 eposta_sorununu_bildir(durum, hata, simdi)
                 continue
+        if hata in (EPOSTA_BELIRSIZ, WHATSAPP_BELIRSIZ):
+            # Diskteki kayıt "kontrol" olarak kalır; basvurulari_dogrula() sonraki başlatmada bakar.
+            gunluk(f'{k["veren"]}: {hata}; bir sonraki başlatmada kontrol edilecek')
+            return
         basvuru_sonucunu_isle(durum, kayit, gunluk_sayi, tur, deger, k, giden, hata)
-        break
-    if (durum.get("whatsapp_bekleyen") or {}).get("metin") != onceki_not:
-        bekleyen_whatsapp(durum, ayarlar, simdi)  # yeni eklenen not hemen gönderilir
+        return
 
 
 def basvuru_sonucunu_isle(durum, kayit, gunluk_sayi, tur, deger, k, giden, hata):
@@ -2188,25 +2395,13 @@ def basvuru_sonucunu_isle(durum, kayit, gunluk_sayi, tur, deger, k, giden, hata)
         return
     b["deneme"] = b.get("deneme", 0) + 1
     b["son_hata"] = hata
-    if hata == EPOSTA_BELIRSIZ:
-        # Yeniden denenmez, yoksa aynı e-posta iki kez gidebilir.
-        b.update(durum="belirsiz", zaman=saat)
-        gunluk_sayi["sayi"] += 1
-        durum["basvuru_sayisi"] = gunluk_sayi
-        json_yaz(BAGLANTI_VERILENLER, kayit)
-        kendine_not_ekle(durum, f"*Başvuru e-postasının gidip gitmediği belli değil*\n{ilan}\n"
-                                "Gmail'de Gönderilmiş Postalar'a bak; orada yoksa elle gönder.\n"
-                                + elle_gonderim(tur, deger, b["metin"]))
-        kaydet(durum)
-        gunluk(f'başvuru e-postası belirsiz: {k["veren"]} ({hata})')
-        return
     if hata.startswith((NUMARA_YOK, EPOSTA_ADRES_YOK)) or b["deneme"] >= BASVURU_DENEME_SINIRI:
         b["durum"] = "birakildi"
-        # Numara WhatsApp'ta yoksa ve aynı ilanda e-posta da varsa başvuru e-postaya çevrilir.
+        # WhatsApp'tan gönderilemediyse ve aynı ilanda e-posta da varsa başvuru e-postaya çevrilir.
         yedek = next((adres for adres, e in kayit["eposta"].items()
-                      if tur == "telefon" and hata.startswith(NUMARA_YOK)
-                      and e["anahtar"] == k["anahtar"] and "basvuru" not in e
-                      and eposta_gecerli_mi(adres) and eposta_ayari(oku_json(AYARLAR, {}))), None)
+                      if tur == "telefon" and e["anahtar"] == k["anahtar"]
+                      and "basvuru" not in e and eposta_gecerli_mi(adres)
+                      and eposta_ayari(oku_json(AYARLAR, {}))), None)
         if yedek:
             kayit["eposta"][yedek]["basvuru"] = {"durum": "bekliyor", "deneme": 0,
                                                  "metin": b["metin"]}
@@ -2429,7 +2624,11 @@ def main():
     bildirim("Baro ilan tahtası", kisa)
 
     if whatsapp_acik:
+        # Henüz gönderilememiş başvuru notları yeni günün mesajına taşınır.
+        eski = durum.get("whatsapp_bekleyen") or {}
         durum["whatsapp_bekleyen"] = {"metin": mesaj, "anahtarlar": [v["anahtar"] for v in bekleyen]}
+        for n in eski.get("notlar", []) + eski.get("sonraki_notlar", []):
+            kendine_not_ekle(durum, n)
     else:
         for v in bekleyen:
             v["gonderildi"] = True

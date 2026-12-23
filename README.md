@@ -47,10 +47,9 @@ Bu proje Konya Barosu ile bağlantılı değildir ve baronun resmî bir aracı d
 - Tuş ve fare olayları işletim sistemine değil doğrudan sayfaya gider. macOS'ta
   Erişilebilirlik ve Otomasyon izni gerekmez; mesaj, bilgisayar kullanılırken ya da ekran
   kilitliyken de işinizi bölmeden gider.
-- Mesaj, yazı kutusundan çıkıp sohbette saat simgesi olmadan (sunucuya ulaşmış olarak)
-  görününce gönderilmiş sayılır. Gönderilemezse bir sonraki başlatmada yeniden denenir ve
-  kaybolmaz. Mesaj sohbete düşmüş ama sunucuya ulaşması gecikiyorsa yeniden gönderilmez;
-  böylece aynı mesajın iki kez gitmesi önlenir.
+- Mesaj, sohbette Gönderildi, İletildi ya da Okundu işaretiyle görününce gönderilmiş sayılır.
+  Gönderilemezse bir sonraki başlatmada yeniden denenir ve kaybolmaz. Sonuç görülemezse tahmin
+  edilmez: sohbet yeniden açılıp mesaja bakılır, mesaj yoksa yeniden gönderilir.
 - Mesaj gittikten sonra sohbet okunmadı olarak işaretlenir. Kendinize gönderdiğiniz mesaj
   bildirim üretmediği için telefonda sohbetin yanında yeşil nokta böylece görünür.
 - WhatsApp Web oturumu yoksa betik saatte bir dener ve durumu günde bir kez masaüstü
@@ -238,7 +237,7 @@ ilanı verenlere hiçbir mesaj göndermez ve yalnızca dokunarak açacağınız 
 - Gönderilen mesaj, modelin o ilan için yazdığı başvuru mesajıdır (denetimden geçmediyse
   hazır mesajınız). Gönderilen her başvuru kendi sohbetinize "Otomatik başvuru gönderildi"
   diye, gönderilen mesajın kendisiyle birlikte bildirilir.
-- Numara WhatsApp'ta kayıtlı değilse ya da mesaj üç denemede gönderilemezse başvuru bırakılır
+- Numara WhatsApp'ta kayıtlı değilse ya da mesaj sekiz denemede gönderilemezse başvuru bırakılır
   ve kendi sohbetinize, elle göndermeniz için `wa.me` bağlantısıyla bildirilir.
 - Otomatik başvuruyu kapatırsanız sırada bekleyen başvurular gönderilmez; kendi sohbetinize
   bağlantılarıyla bildirilir.
@@ -246,7 +245,7 @@ ilanı verenlere hiçbir mesaj göndermez ve yalnızca dokunarak açacağınız 
   değişmez.
 
 Gönderim durumu `BaglantiVerilenler.json`'da, her numaranın kaydındaki `basvuru` alanında
-tutulur (`bekliyor`, `gonderildi`, `birakildi`, `iptal`; e-postada ayrıca `belirsiz`).
+tutulur (`bekliyor`, `gonderildi`, `birakildi`, `iptal`; sonucu henüz bilinmiyorsa `kontrol`).
 
 ## E-postayla başvuru
 
@@ -263,7 +262,7 @@ hesapta 2 Adımlı Doğrulama açık olmalıdır; şifre
 [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) sayfasında
 oluşturulur. Komut yalnızca size bir deneme e-postası gönderir ve ancak o giderse ayarı kaydeder.
 
-- Cep telefonu olan ilana yalnızca WhatsApp'tan yazılır. Numara WhatsApp'ta kayıtlı değilse ve
+- Cep telefonu olan ilana yalnızca WhatsApp'tan yazılır. WhatsApp'tan gönderilemezse ve
   ilanda e-posta da varsa başvuru e-postayla gönderilir.
 - Saatler, günde en fazla 5 başvuru sınırı ve "her adrese bir kez" kuralı WhatsApp ile ortaktır.
 - Özgeçmiş, betiğin klasörüne `Ozgecmis.pdf` olarak kopyalanır ve her başvuruya eklenir;
@@ -272,7 +271,8 @@ oluşturulur. Komut yalnızca size bir deneme e-postası gönderir ve ancak o gi
 - Uygulama şifresi `Ayarlar.json`'a yazılmaz: macOS'ta Anahtar Zinciri'nde, Linux'ta yalnızca
   sizin okuyabildiğiniz `EpostaSifresi` dosyasında durur.
 - Gmail girişi reddedilirse ya da ağ yoksa başvuru sırada bekler. Bağlantı tam gönderim sırasında
-  koparsa e-posta iki kez gitmesin diye yeniden denenmez ve size bildirilir.
+  koparsa betik o e-postayı Gmail'in Gönderilmiş klasöründe arar (klasörü yalnızca okur);
+  oradaysa gönderildi sayar, yoksa yeniden gönderir.
 - Gmail'in e-postayı kabul etmesi, alıcıya ulaştığını kesinleştirmez: adres yanlışsa hata
   bildirimi Gmail gelen kutunuza düşer.
 
