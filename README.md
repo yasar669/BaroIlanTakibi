@@ -15,6 +15,12 @@ Bu proje Konya Barosu ile bağlantılı değildir ve baronun resmî bir aracı d
   Hangisi olduğu ayırt edilemeyen ilanlar "belirsiz" sayılır ve yalnızca sayısı bildirilir.
 - Yalnızca yeni işveren ilanlarını bildirir. İş arayanların ve gider ortağı ilanlarının
   ayrıntıları hiçbir yerde gösterilmez ve saklanmaz.
+- `hazir_mesaj` ayarı verilmişse her işveren ilanının altına ilanı verene gönderilecek hazır
+  bir mesaj ekler. İlanda cep telefonu varsa bu bir `wa.me` bağlantısıdır: telefonda dokununca
+  ilanı verenin sohbeti mesaj yazı kutusunda hazır olarak açılır, gönder düğmesine siz
+  basarsınız. Cep telefonu yoksa e-posta adresi ve aynı metin yazılır. Aynı cep telefonuna ya
+  da e-postaya ikinci kez hazır mesaj verilmez. Betik ilanı verenlere kendisi hiçbir zaman
+  mesaj göndermez.
 - Ağ yoksa (örneğin bilgisayar uykudan yeni uyanmışsa) ya da site yanıt vermezse
   kendiliğinden yeniden dener; başarısız bir gün ertesi sabaha kalmaz.
 - İlk sayfa yaklaşık dört günlük ilanı tuttuğu için bilgisayar birkaç gün kapalı kalsa da
@@ -175,12 +181,13 @@ kendiliğinden biter.
 
 ## Ayarlar
 
-`Ayarlar.json` iki anahtar içerir. İkisi de isteğe bağlıdır.
+`Ayarlar.json` üç anahtar içerir. Üçü de isteğe bağlıdır.
 
 | Anahtar | Açıklama |
 | --- | --- |
-| `whatsapp_numara` | Mesajın gönderileceği numara: ülke koduyla, `+` işareti ve boşluk olmadan (örneğin `905XXXXXXXXX`). Boş bırakılırsa WhatsApp mesajı gönderilmez. |
+| `whatsapp_numara` | Mesajın gönderileceği numara: ülke koduyla, `+` işareti ve boşluk olmadan (örneğin `905XXXXXXXXX`). Boş bırakılırsa WhatsApp mesajı gönderilmez. Betik yalnızca bu numaraya mesaj gönderir. |
 | `kayit_dosyasi` | Yeni işveren ilanlarının ekleneceği Markdown dosyasının tam yolu. Dosya yoksa oluşturulur. Boş bırakılırsa kayıt tutulmaz. |
+| `hazir_mesaj` | İlanı verene gönderilecek hazır mesajın metni; `{ilan_basligi}` ilanın başlığıyla değiştirilir. Boş bırakılırsa hazır mesaj eklenmez. Metin kişisel bilgi içerebileceği için betikte değil bu dosyada durur. |
 
 ## Komutlar
 
@@ -220,6 +227,7 @@ Zamanlayıcıyla çalışırken betiğin çıktısı `Gunluk.log` dosyasına yaz
 | `WhatsAppProfili/` | WhatsApp Web oturumu (Chrome profili) |
 | `Gunluk.log` | Çalışma günlüğü |
 | `SonMesaj.txt` | Son oluşturulan mesajın metni |
+| `BaglantiVerilenler.json` | Hazır mesaj verilen cep telefonları ve e-postalar; aynı kişiye ikinci kez hazır mesaj verilmemesi için |
 | `Kilit` | Aynı anda tek kopya çalışması için kullanılan boş dosya |
 
 Bu dosyalar kişisel veri içerir ve yalnızca sizin bilgisayarınızda kalır. Repodaki
@@ -245,8 +253,9 @@ cihazı çıkarın.
 
 - Betik WhatsApp'ın resmî bir arayüzünü kullanmaz; WhatsApp Web'i bir tarayıcıda otomatik
   olarak kullanır. WhatsApp'ın kullanım koşulları otomatik erişimi kısıtlar. Betik yalnızca
-  kendi numaranıza, günde bir mesaj gönderecek şekilde tasarlanmıştır; başkalarına mesaj
-  göndermek için kullanılmamalıdır. Hesabınızla ilgili sorumluluk size aittir.
+  kendi numaranıza, günde bir mesaj gönderecek şekilde tasarlanmıştır; başka bir numaraya
+  gönderim istenirse Chrome'u hiç açmadan reddeder. Hazır mesaj bağlantılarını açıp
+  göndermek her zaman size kalır. Hesabınızla ilgili sorumluluk size aittir.
 - İlan tahtasının ya da WhatsApp Web'in sayfa yapısı değişirse betiğin ilgili kısımlarının
   güncellenmesi gerekir. Betik böyle bir durumda hatayı günlüğe yazar ve masaüstü
   bildirimiyle haber verir.

@@ -31,6 +31,15 @@ ulaşmış olarak) göründüğüne bakılır; mesaj kutuda duruyorsa gönderild
 yeniden denenir. Mesaj gittikten sonra sohbet okunmadı olarak işaretlenir, böylece
 telefonda sohbetin yanında yeşil nokta görünür.
 
+Hazır mesaj (23 Aralık 2026'dan beri): Ayarlar.json'da "hazir_mesaj" varsa mesajdaki her
+işveren ilanının altına, ilanı verene gönderilecek hazır bir mesaj eklenir. İlanda cep
+telefonu varsa bu bir wa.me bağlantısıdır: telefonda dokununca ilanı verenin sohbeti mesaj
+yazı kutusunda hazır olarak açılır, gönder düğmesine kullanıcı kendisi basar. Cep telefonu
+yoksa e-posta adresi ve aynı metin yazılır, kullanıcı elle gönderir. Aynı cep telefonuna ya
+da e-postaya ikinci kez hazır mesaj verilmez; verilenler BaglantiVerilenler.json'da tutulur.
+Betik ilanı verenlere hiçbir zaman kendisi mesaj göndermez: whatsapp_gonder() yalnızca
+Ayarlar.json'daki kendi numaraya gönderir, başka bir numara verilirse Chrome'u hiç açmaz.
+
 Zamanlama (16 Aralık 2026'da yeniden düzenlendi): macOS'ta launchd, Linux'ta systemd
 zamanlayıcısı bu betiği saat 05.00'te, açılışta ve ayrıca her 15 dakikada bir başlatır.
 Her başlatmada betik yalnızca yapılacak bir iş olup olmadığına bakar; yoksa bir saniyeden
@@ -93,6 +102,7 @@ DURUM = KLASOR / "Durum.json"
 AYARLAR = KLASOR / "Ayarlar.json"
 SON_MESAJ = KLASOR / "SonMesaj.txt"
 KILIT = KLASOR / "Kilit"
+BAGLANTI_VERILENLER = KLASOR / "BaglantiVerilenler.json"  # hazır mesaj verilen iletişimler
 WHATSAPP_PROFILI = KLASOR / "WhatsAppProfili"  # yalnızca WhatsApp Web oturumu için ayrı profil
 BAGLA_KOMUTU = f'python3 "{Path(__file__).resolve()}" --whatsapp-bagla'
 
@@ -253,10 +263,90 @@ def ilanlari_ayir(dom):
         ilanlar.append(ilan)
     return ilanlar
 
+# ---------------------------------------------------------------- hazır mesaj
+# Hazır metin kişisel bilgi içerdiği için betikte değil Ayarlar.json'daki "hazir_mesaj"
+# anahtarında durur; metindeki {ilan_basligi} ilanın başlığıyla değiştirilir. Anahtar yoksa
+# hazır mesaj eklenmez ve ilan mesajı eskisi gibi oluşur.
+#
+# Bağlantı verilen ilanın cep telefonu da e-postası da BaglantiVerilenler.json'a yazılır;
+# ikisinden biri sonraki bir ilanda yeniden görülürse o ilana hazır mesaj yerine kısa bir not
+# konur. Böylece aynı büronun iki ilanından yalnızca ilkine hazır mesaj verilir. Kayıt ilanın
+# anahtarıyla tutulur: WhatsApp mesajı gönderilemeyip ertesi günün mesajına yeniden giren ilan
+# hazır mesajını kaybetmez.
+
+# Türkiye cep telefonu: 5 ile başlayan 10 hane; önünde 0, 90 ya da +90 olabilir. Sabit hatlar
+# ve eksik haneli numaralar eşleşmez.
+CEP = re.compile(r"(?<![\d+])(?:\+?\s*90[\s.\-]*|0[\s.\-]*)?\(?\s*(5\d{2})\s*\)?[\s.\-]*"
+                 r"(\d{3})[\s.\-]*(\d{2})[\s.\-]*(\d{2})(?!\d)")
+EPOSTA = re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+")
+
+
+def iletisim_bul(ilan):
+    """İlandaki cep telefonunu (90 ile başlayan 12 hane) ve e-postayı döndürür; önce ilgili
+    alana, orada yoksa ilan detayına bakılır. Bulunamayan için boş metin döner."""
+    cep = eposta = ""
+    for metin in (ilan.get("telefon"), ilan.get("detay")):
+        m = CEP.search(metin or "")
+        if m:
+            cep = "90" + "".join(m.groups())
+            break
+    for metin in (ilan.get("eposta"), ilan.get("detay")):
+        m = EPOSTA.search(metin or "")
+        if m:
+            eposta = m.group(0).lower()
+            break
+    return cep, eposta
+
+
+def hazir_metin(sablon, ilan):
+    # Başlığın sonundaki nokta ve benzeri işaretler atılır, yoksa cümlenin ortasında kalırdı.
+    baslik = re.sub(r"[\s.,;:!]+$", "", ilan.get("baslik") or "")
+    return re.sub(r" {2,}", " ", sablon.replace("{ilan_basligi}", baslik)).strip()
+
+
+def wa_baglantisi(cep, metin):
+    # Metin tamamen kodlanır; nokta ve tire de kodlanır. WhatsApp bağlantının sonundaki noktayı
+    # bağlantıya katmadığı için kodlanmasaydı metnin son noktası kaybolurdu.
+    kod = quote(metin, safe="")
+    for isaret, karsilik in ((".", "%2E"), ("-", "%2D"), ("_", "%5F"), ("~", "%7E")):
+        kod = kod.replace(isaret, karsilik)
+    return f"https://wa.me/{cep}?text={kod}"
+
+
+def baglanti_kaydi_oku():
+    kayit = oku_json(BAGLANTI_VERILENLER, {})
+    kayit.setdefault("telefon", {})
+    kayit.setdefault("eposta", {})
+    return kayit
+
+
+def hazir_mesaj_satirlari(ilan, sablon, kayit, simdi):
+    """İlanın altına konacak hazır mesaj satırlarını döndürür ve hazır mesaj verilen cep
+    telefonunu ve e-postayı kayda ekler. Kaydı diske main() yazar."""
+    cep, eposta = iletisim_bul(ilan)
+    hedefler = [(tur, deger) for tur, deger in (("telefon", cep), ("eposta", eposta)) if deger]
+    if not hedefler:
+        return ["Hazır mesaj yok: ilanda cep telefonu da e-posta da yok."]
+    for tur, deger in hedefler:
+        onceki = kayit[tur].get(deger)
+        if onceki and onceki["anahtar"] != ilan["anahtar"]:
+            ad = "numaraya" if tur == "telefon" else "e-postaya"
+            return [f'Hazır mesaj yok: bu {ad} {onceki["tarih"]} tarihinde '
+                    f'"{onceki["baslik"]}" ilanı için zaten verildi.']
+    for tur, deger in hedefler:
+        kayit[tur].setdefault(deger, {"anahtar": ilan["anahtar"], "tarih": f"{simdi:%d.%m.%Y}",
+                                      "veren": ilan["veren"], "baslik": ilan["baslik"]})
+    metin = hazir_metin(sablon, ilan)
+    if cep:
+        return ["Hazır mesaj (dokun, sohbet mesajla açılır; gönder'e sen bas):",
+                wa_baglantisi(cep, metin)]
+    return [f"Hazır mesaj (cep telefonu yok, e-postayla elle gönder): {eposta}", metin]
+
 # ---------------------------------------------------------------- mesaj
 
 
-def mesaj_olustur(liste, belirsiz, kacirma, simdi):
+def mesaj_olustur(liste, belirsiz, kacirma, simdi, hazir=None):
+    # hazir verilirse (hazır metin, bağlantı kaydı) her ilanın altına hazır mesaj eklenir.
     satirlar = [f"*Konya Barosu ilan tahtası, {simdi:%d.%m.%Y}*"]
     if not liste:
         satirlar.append("Bugün yeni işveren ilanı yok.")
@@ -273,8 +363,19 @@ def mesaj_olustur(liste, belirsiz, kacirma, simdi):
             iletisim = " / ".join(v for v in (x["telefon"], x["eposta"]) if v)
             if iletisim:
                 satirlar.append(f"İletişim: {iletisim}")
-        if len(liste) > EN_FAZLA_ILAN:
-            satirlar.append(f"\nVe {len(liste) - EN_FAZLA_ILAN} ilan daha; ilan tahtasına bakılmalı.")
+            if hazir:
+                satirlar += hazir_mesaj_satirlari(x, *hazir, simdi)
+        kalan = liste[EN_FAZLA_ILAN:]
+        if kalan and hazir:
+            # Her ilana hazır mesaj verilebilsin diye ilk EN_FAZLA_ILAN ilandan sonrakiler de
+            # ayrıntısız olarak yazılır.
+            satirlar.append(f"\nDiğer {len(kalan)} ilan (ayrıntıları ilan tahtasında):")
+            for n, x in enumerate(kalan, EN_FAZLA_ILAN + 1):
+                satirlar.append("")
+                satirlar.append(f'{n}) *{x["veren"]}*: {x["baslik"]} ({x["tarih"]})')
+                satirlar += hazir_mesaj_satirlari(x, *hazir, simdi)
+        elif kalan:
+            satirlar.append(f"\nVe {len(kalan)} ilan daha; ilan tahtasına bakılmalı.")
     if belirsiz:
         satirlar.append(f"\nNot: {belirsiz} ilanın işveren ilanı mı iş arama ilanı mı olduğu "
                         "ayırt edilemedi, bu yüzden gönderilmedi.")
@@ -702,7 +803,14 @@ def whatsapp_gonder(numara, metin):
     Ekranda pencere açılmaz, WhatsApp uygulaması açılmaz, kullanıcının işi bölünmez.
     Başarılıysa None, değilse nedenini döndürür. Mesaj, WhatsApp Web'in yazı kutusundan
     çıkıp sohbette saat simgesi olmadan görününce gönderilmiş sayılır.
+
+    Mesaj yalnızca Ayarlar.json'daki kendi numaraya gönderilir. Başka bir numara verilirse
+    Chrome hiç açılmaz; betik ilanı verenlere hiçbir zaman kendisi mesaj göndermez.
     """
+    kendi = re.sub(r"\D", "", str(oku_json(AYARLAR, {}).get("whatsapp_numara") or ""))
+    if not kendi or re.sub(r"\D", "", str(numara)) != kendi:
+        return ("gönderim durduruldu: numara Ayarlar.json'daki kendi numaran değil "
+                "(betik yalnızca kendine mesaj gönderir)")
     url = f"{WHATSAPP_WEB}send?phone={numara}&text={quote(metin, safe='')}"
     ilk_satir = sade(metin.splitlines()[0])
     try:
@@ -909,12 +1017,16 @@ def oku_json(yol, varsayilan):
         return varsayilan
 
 
-def kaydet(durum):
+def json_yaz(yol, veri):
     # Önce geçici dosyaya yazılıp sonra yerine konur; yazma sırasında bilgisayar uyusa ya da
-    # süreç kapansa bile Durum.json yarım kalmaz.
-    gecici = DURUM.with_name(DURUM.name + ".yaziliyor")
-    gecici.write_text(json.dumps(durum, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(gecici, DURUM)
+    # süreç kapansa bile dosya yarım kalmaz.
+    gecici = yol.with_name(yol.name + ".yaziliyor")
+    gecici.write_text(json.dumps(veri, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(gecici, yol)
+
+
+def kaydet(durum):
+    json_yaz(DURUM, durum)
 
 
 def gunluk(metin):
@@ -1093,14 +1205,20 @@ def main():
 
     isveren = [v for v in gorulen.values() if v["tur"] == "Isveren"]
     bekleyen = [v for v in isveren if not v.get("gonderildi")]
-    mesaj = mesaj_olustur(bekleyen, belirsiz, kacirma, simdi)
+    sablon = (ayarlar.get("hazir_mesaj") or "").strip()
+    hazir = (sablon, baglanti_kaydi_oku()) if sablon else None
+    mesaj = mesaj_olustur(bekleyen, belirsiz, kacirma, simdi, hazir)
     SON_MESAJ.write_text(mesaj, encoding="utf-8")
 
     kayda_girecek = [v for v in isveren if not v.get("kayda_yazildi")]
     if kayda_girecek:
-        kayda_ekle(ayarlar, mesaj_olustur(kayda_girecek, belirsiz, kacirma, simdi))
+        kayda_ekle(ayarlar, mesaj_olustur(kayda_girecek, belirsiz, kacirma, simdi, hazir))
         for v in kayda_girecek:
             v["kayda_yazildi"] = True
+    if hazir:
+        # Durum.json'dan önce yazılır: mesaj bekleyen olarak kaydedildiyse içindeki hazır
+        # mesajlar da kayıtta bulunur.
+        json_yaz(BAGLANTI_VERILENLER, hazir[1])
 
     uygun = sum(1 for x in bekleyen if uygunluk(x)[0] == 0)
     if bekleyen:
