@@ -747,6 +747,11 @@ def eposta_gecerli_mi(adres):
                              adres or ""))
 
 
+def cep_yaz(cep):
+    # 905321234567 -> 0532 123 45 67
+    return f"0{cep[2:5]} {cep[5:8]} {cep[8:10]} {cep[10:]}"
+
+
 def hazir_mesaj_satirlari(ilan, sablon, kayit, kapsam, eposta_acik, simdi):
     """İlanın altına konacak hazır mesaj satırlarını döndürür ve hazır mesaj verilen cep
     telefonunu ve e-postayı kayda ekler. Otomatik başvuru açıksa (kapsam) ve ilan kapsamdaysa
@@ -774,12 +779,13 @@ def hazir_mesaj_satirlari(ilan, sablon, kayit, kapsam, eposta_acik, simdi):
                                                      "metin": metin})
         if b["durum"] == "bekliyor":
             bas, son = BASVURU_SAATLERI
-            nereye = ("bu numaraya WhatsApp'tan" if cep
-                      else f"e-postayla {eposta} adresine (cep telefonu yok)")
-            return [f"Otomatik başvuru: hazır mesaj hafta içi {bas:02d}.00-{son:02d}.00 arasında "
-                    f"{nereye} gönderilecek; gönderilince haber verilecek."]
+            nereye = (f"*WHATSAPP* ile {cep_yaz(cep)} numarasına" if cep
+                      else f"*E-POSTA* ile {eposta} adresine (ilanda cep telefonu yok)")
+            return [f"Otomatik başvuru: {nereye}, hafta içi {bas:02d}.00-{son:02d}.00 arasında "
+                    "gönderilecek; gönderilince haber verilecek."]
         if b["durum"] == "gonderildi":
-            return [f'Otomatik başvuru gönderildi ({b.get("zaman", "")}).']
+            return [f'Otomatik başvuru {"*WHATSAPP*" if cep else "*E-POSTA*"} ile gönderildi '
+                    f'({b.get("zaman", "")}).']
         # Bırakılan ya da iptal edilen başvuru: bağlantı elle gönderim için verilir.
     if cep:
         return ["Hazır mesaj (dokun, sohbet mesajla açılır; gönder'e sen bas):",
@@ -1489,7 +1495,8 @@ def eposta_basvuru_gonder(adres, metin, baslik):
     govde = eposta_metni(metin, bool(ek))
     giden, kimlik = govde + ("\n(Ek: özgeçmiş)" if ek else ""), eposta_kimligi(ayar)
     kontrole_al("eposta", adres, kimlik=kimlik, giden=giden)
-    hata = eposta_yolla(ayar, sifre, adres, f"İş başvurusu: {baslik}", govde, ek, kimlik)
+    konu = "İş başvurusu: " + buyuk_harfi_duzelt(" ".join(baslik.split())).rstrip(". ")
+    hata = eposta_yolla(ayar, sifre, adres, konu, govde, ek, kimlik)
     if hata == EPOSTA_BELIRSIZ:
         time.sleep(EPOSTA_KONTROL_SN)
         if eposta_dogrula(ayar, sifre, kimlik) == "gitti":
@@ -2439,18 +2446,26 @@ def basvuru_sonucunu_isle(durum, kayit, tur, deger, k, giden, hata):
     b = k["basvuru"]
     saat = f"{datetime.now():%d.%m.%Y %H:%M}"
     yol = "WhatsApp" if tur == "telefon" else f"e-posta, {deger}"
-    ilan = f'*{k["veren"]}*: {k["baslik"]}'
+    # Notun ilk satırı hangi yoldan gittiğini söyler. Saat ilk satırda kalmalıdır: sohbette not
+    # ilk satırından tanınır (mesaj_basi).
+    kanal = "WHATSAPP" if tur == "telefon" else "E-POSTA"
+    ilan = (f'Kime: {k["veren"]}, {cep_yaz(deger) if tur == "telefon" else deger}\n'
+            f'İlan: {k["baslik"]}')
+    if tur == "eposta":
+        ilan += ("\nNeden e-posta: WhatsApp'tan gönderilemedi." if any(
+                     e["anahtar"] == k["anahtar"] for e in kayit["telefon"].values())
+                 else "\nNeden e-posta: ilanda cep telefonu yok.")
     if hata is None:
         b.update(durum="gonderildi", zaman=saat)
         if tur == "eposta":
             durum.pop("eposta_beklet", None)
             durum.pop("son_eposta_hatasi", None)
         json_yaz(BAGLANTI_VERILENLER, kayit)
-        kendine_not_ekle(durum, f"*Otomatik başvuru gönderildi ({saat}, {yol})*\n{ilan}\n"
+        kendine_not_ekle(durum, f"*{kanal} ile başvuru gönderildi* ({saat})\n{ilan}\n\n"
                                 f"Gönderilen mesaj:\n{giden}")
         kaydet(durum)
         gunluk(f'otomatik başvuru gönderildi ({yol}): {k["veren"]} ({k["baslik"]})')
-        bildirim("Baro ilan tahtası", f'Otomatik başvuru gönderildi: {k["veren"]}')
+        bildirim("Baro ilan tahtası", f'{kanal} ile başvuru gönderildi: {k["veren"]}')
         return
     b["deneme"] = b.get("deneme", 0) + 1
     b["son_hata"] = hata
@@ -2468,7 +2483,8 @@ def basvuru_sonucunu_isle(durum, kayit, tur, deger, k, giden, hata):
             gunluk(f'{k["veren"]}: {hata}; başvuru e-postayla gönderilecek ({yedek})')
             return
         json_yaz(BAGLANTI_VERILENLER, kayit)
-        kendine_not_ekle(durum, f"*Otomatik başvuru gönderilemedi* ({hata})\n{ilan}\n"
+        kendine_not_ekle(durum, f"*{kanal} ile başvuru gönderilemedi* ({saat})\n{ilan}\n"
+                                f"Sorun: {hata}\n"
                                 + elle_gonderim(tur, deger, b["metin"]))
         kaydet(durum)
         gunluk(f'otomatik başvuru bırakıldı: {k["veren"]} ({hata})')

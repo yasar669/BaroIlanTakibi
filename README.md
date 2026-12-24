@@ -250,8 +250,9 @@ ilanı verenlere hiçbir mesaj göndermez ve yalnızca dokunarak açacağınız 
 - Her başlatmada en fazla bir mesaj gönderilir, yani iki mesaj arasında en az 15 dakika
   olur. Günlük sayı sınırı yoktur; 18.00'e kadar sırası gelmeyenler ertesi iş gününe kalır.
 - Gönderilen mesaj, modelin o ilan için yazdığı başvuru mesajıdır (denetimden geçmediyse
-  hazır mesajınız). Gönderilen her başvuru kendi sohbetinize "Otomatik başvuru gönderildi"
-  diye, gönderilen mesajın kendisiyle birlikte bildirilir.
+  hazır mesajınız). Gönderilen her başvuru kendi sohbetinize "WHATSAPP ile başvuru gönderildi"
+  ya da "E-POSTA ile başvuru gönderildi" diye, kime gittiği ve gönderilen mesajın kendisiyle
+  birlikte bildirilir.
 - Numara WhatsApp'ta kayıtlı değilse ya da mesaj sekiz denemede gönderilemezse başvuru bırakılır
   ve kendi sohbetinize, elle göndermeniz için `wa.me` bağlantısıyla bildirilir.
 - Otomatik başvuruyu kapatırsanız sırada bekleyen başvurular gönderilmez; kendi sohbetinize
