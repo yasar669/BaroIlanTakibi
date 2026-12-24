@@ -281,6 +281,9 @@ oluşturulur. Komut yalnızca size bir deneme e-postası gönderir ve ancak o gi
 - Cep telefonu olan ilana yalnızca WhatsApp'tan yazılır. WhatsApp'tan gönderilemezse ve
   ilanda e-posta da varsa başvuru e-postayla gönderilir.
 - Saatler ve "her adrese bir kez" kuralı WhatsApp ile ortaktır.
+- E-posta mektup düzeninde gider: selam, iki kısa paragraf, kapanış ve imza. İmzada adınız,
+  `whatsapp_numara` ayarındaki telefon numaranız ve e-posta adresiniz yazar; ilanı veren sizi
+  arayabilir ya da e-postayı yanıtlayabilir.
 - Özgeçmiş, betiğin klasörüne `Ozgecmis.pdf` olarak kopyalanır ve her başvuruya eklenir;
   mesaja "Özgeçmişimi ekte bulabilirsiniz." cümlesi yazılır. Eklemekten vazgeçmek için
   dosyayı silin.

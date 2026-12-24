@@ -85,7 +85,8 @@ WhatsApp kullanılır; numara WhatsApp'ta kayıtlı değilse ve ilanda e-posta d
 e-postaya çevrilir. Saatler ve "her adrese bir kez" kuralı WhatsApp ile ortaktır.
 Gmail'e hesabın parolasıyla değil, Google'ın verdiği uygulama şifresiyle girilir; şifre
 macOS'ta Anahtar Zinciri'nde, Linux'ta yalnızca kullanıcının okuyabildiği EpostaSifresi
-dosyasında durur. Klasörde Ozgecmis.pdf varsa e-postaya eklenir. Bağlantı gönderim sırasında
+dosyasında durur. E-posta mektup düzeninde gider: selam, paragraflar, kullanıcının telefonunun ve
+adresinin yazdığı imza (eposta_metni). Klasörde Ozgecmis.pdf varsa e-postaya eklenir. Bağlantı gönderim sırasında
 koparsa Gmail'in Gönderilmiş klasöründe o e-posta aranır; yoksa yeniden gönderilir.
 
 Zamanlama (16 Aralık 2026'da yeniden düzenlendi): macOS'ta launchd, Linux'ta systemd
@@ -249,7 +250,7 @@ Yalnızca ilanda yazanı kullan: ilanda olmayan bir şartı, ilçeyi ya da çal�
 # doldurulmuş hazır mesajı) alt süreçte her ilan için yerine konur. Modelin yazdığı mesaj
 # mesaj_dogrula() ile denetlenir; geçmezse nedeni söylenerek yeniden yazdırılır, yine olmazsa hazır
 # mesaj olduğu gibi kullanılır.
-MESAJ_TALIMATI = """Bir iş ilanına, aşağıdaki kişi adına ilanı verene WhatsApp'tan gönderilecek bir başvuru mesajı yazıyorsun. Yalnızca mesajın metnini yaz; açıklama, başlık ya da tırnak ekleme.
+MESAJ_TALIMATI = """Bir iş ilanına, aşağıdaki kişi adına ilanı verene {yol} gönderilecek bir başvuru mesajı yazıyorsun. Yalnızca mesajın metnini yaz; açıklama, başlık ya da tırnak ekleme.
 
 Kişi:
 {profil}
@@ -259,7 +260,7 @@ Kişinin kendi hazır mesajı:
 
 Kurallar:
 - Mesajı hazır mesajı temel alarak bu ilana göre yaz. Hazır mesajdaki adları (kişinin adı, okulu, baro ve benzerleri) ve bilgileri aynen koru.
-- Amaç ilanı vereni ikna etmektir: kişi hangi ilan olursa olsun bu büroda çalışmak istiyor. İkna övgüyle değil içtenlikle olur: okuyan, bunu bir öğrencinin telefonundan kendi eliyle yazdığını hissetmeli. Sade, sıcak ve kısa cümleler kur; ilandaki tek bir somut şeye değin (yapılacak iş, ilçe ya da aranan kişi gibi) ve kişinin bu işi neden istediğini günlük dille söyle.
+- Amaç ilanı vereni ikna etmektir: kişi hangi ilan olursa olsun bu büroda çalışmak istiyor. İkna övgüyle değil içtenlikle olur: okuyan, bunu bir öğrencinin {nasil} kendi eliyle yazdığını hissetmeli. Sade, sıcak ve kısa cümleler kur; ilandaki tek bir somut şeye değin (yapılacak iş, ilçe ya da aranan kişi gibi) ve kişinin bu işi neden istediğini günlük dille söyle.
 - Kişiyi övme ve kalıp özgeçmiş dili kullanma: "sorumluluk bilincim", "hızlı öğrenme kabiliyetim", "öğrenmeye açık yapım", "değer katmak", "katkı sağlamak", "hedefliyorum", "büyük bir heves" gibi sözler yapay durur. "Pozisyon", "bünyenizde", "görev almak", "süreçler", "destekleyici", "bununla birlikte", "doğrultusunda" gibi resmî yazı sözcüklerini de kullanma. Dil şuna benzesin, ama bu cümleleri aynen kopyalama, ilana göre kendi cümleni kur: "Okurken bir yandan da büroda çalışıp işi yerinde öğrenmek istiyorum." "Dosya takibi, evrak, telefonlar, hangisinde ihtiyacınız varsa seve seve yaparım."
 - Mesajda mutlaka açık bir soru olsun: büroda çalışıp çalışamayacağını sor (örneğin "Büronuzda çalışabilir miyim?").
 - "Uygun değilim", "şartları karşılamıyorum", "maalesef" gibi kişiyi baştan eleyen ifadeler kullanma ve özür dileme.
@@ -271,7 +272,18 @@ Kurallar:
 - Kişinin bir konuya hâkim, bir işte yetkin ya da deneyimli olduğunu yazma; bunun yerine çalışma ve öğrenme isteğini anlat.
 - Mesaja yalnızca "Merhaba," diye başla. İlanı verenin ya da büronun adını hiç yazma, "Sayın", "Bey" ya da "Hanım" deme; "büronuz" demen yeterlidir. Tamamı büyük harfle yazılmış ilan başlıklarını olağan yazımla yaz (örneğin "KATİP ARANIYOR" yerine "kâtip").
 - Özgeçmişten, CV'den ya da belge göndermekten söz etme.
-- Saygılı ama samimi Türkçe, "siz" diliyle; tek paragraf, 4 ya da 5 kısa cümle, en fazla 400 karakter. Emoji, bağlantı ve madde işareti kullanma."""
+- Saygılı ama samimi Türkçe, "siz" diliyle; {bicim}. Emoji, bağlantı ve madde işareti kullanma."""
+# Talimatın gönderim yoluna göre değişen yerleri.
+MESAJ_BICIMI = {
+    "telefon": {"{yol}": "WhatsApp'tan", "{nasil}": "telefonundan",
+                "{bicim}": "tek paragraf, 4 ya da 5 kısa cümle, en fazla 400 karakter"},
+    "eposta": {"{yol}": "e-postayla", "{nasil}": "bilgisayar başında özenle",
+               "{bicim}": "aralarında boş satır olan iki kısa paragraf, toplam 5 ya da 6 cümle, en fazla "
+                          "600 karakter. İlk paragrafta ilanı gördüğünü ve kişinin kim olduğunu, "
+                          "ikincisinde neden bu büroda çalışmak istediğini ve hangi işlerde yardımcı "
+                          "olabileceğini yaz, soruyla bitir. Telefon numarası, \"iyi çalışmalar\" gibi "
+                          "bir kapanış ve imza yazma, bunlar sonradan eklenir"},
+}
 
 TURLER = ("Isveren", "Aday", "GiderOrtagi")
 UYGUNLUK_SIRASI = {"uygun": 0, "belki": 1, "uygun_degil": 2}
@@ -449,7 +461,10 @@ def analiz_calistir():
              {"role": "user", "content": ilan_metni(ilan)}], 500)}
         s = analiz_dogrula(json_nesnesi_bul(satir["ham"]))
         if ilan.get("hazir") and istek.get("mesaj_talimati") and s and s["tur"] == "Isveren":
-            talimat = istek["mesaj_talimati"].replace("{hazir_mesaj}", ilan["hazir"])
+            talimat = istek["mesaj_talimati"]
+            for yer, metin in MESAJ_BICIMI[ilan["kanal"]].items():
+                talimat = talimat.replace(yer, metin)
+            talimat = talimat.replace("{hazir_mesaj}", ilan["hazir"])
             kullanici = (ilan_metni(ilan) + f'\nBu ilanın kişiye uygunluğu: '
                          f'{UYGUNLUK_MODELE[s["uygunluk"]]}. {s["gerekce"]}')
             konusma = [{"role": "system", "content": talimat}, {"role": "user", "content": kullanici}]
@@ -492,7 +507,8 @@ def ilanlari_analiz_et(ilanlar, ayarlar):
              "mesaj_talimati": MESAJ_TALIMATI.replace("{profil}", profil),
              "profil": profil, "sablon": sablon,
              "ilanlar": [dict({k: x.get(k, "") for k in ("anahtar", "veren", "baslik", "detay")},
-                              hazir=hazir.get(x["anahtar"], "")) for x in ilanlar]}
+                              hazir=hazir.get(x["anahtar"], ""),
+                              kanal="telefon" if iletisim_bul(x)[0] else "eposta") for x in ilanlar]}
     metinler = {x["anahtar"]: ilan_metni(x) for x in ilanlar}
     # Model internete çıkmaz: ağırlıklar yalnızca diskteki önbellekten okunur.
     ortam = dict(os.environ, HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1",
@@ -1399,13 +1415,28 @@ def eposta_sifresi_yaz(adres, sifre):
     os.replace(gecici, EPOSTA_SIFRE_DOSYASI)
 
 
-def eposta_metni(metin, ek_var):
-    # Özgeçmiş ekliyse ekte olduğu yazılır; mesajda bir özgeçmiş cümlesi varsa onun yerine geçer.
-    if not ek_var:
-        return metin
-    cumle = "Özgeçmişimi ekte bulabilirsiniz."
-    yeni, sayi = re.subn(r"[^.!?\n]*\b[Öö]zgeçmiş[^.!?\n]*[.!?]", " " + cumle, metin, count=1)
-    return re.sub(r"(^|\n) ", r"\1", yeni) if sayi else metin.rstrip() + "\n\n" + cumle
+def eposta_metni(metin, ayarlar, ek_var):
+    """Başvuru mesajını e-posta düzenine getirir: ayrı satırda selam, paragraflar, nasıl
+    ulaşılacağı, kapanış ve telefonla e-postanın yazdığı imza. Özgeçmiş ekliyse ekte olduğu yazılır."""
+    ayar, cep = eposta_ayari(ayarlar) or {}, numara_duzelt(ayarlar.get("whatsapp_numara"))
+    govde = re.sub(r"^\s*Merhaba(?:lar)?\s*[,.!]\s*", "", metin.strip())
+    govde = re.sub(r"\s*\b(?:İyi (?:çalışmalar|günler)|Saygılarımla|Saygılar|Kolay gelsin)\b[^.!?\n]*[.!,]?\s*$",
+                   "", govde)
+    if ek_var:
+        govde = re.sub(r"[^.!?\n]*\b[Öö]zgeçmiş[^.!?\n]*[.!?]", "", govde).strip()
+    govde = {"i": "İ", "ı": "I"}.get(govde[:1], govde[:1].upper()) + govde[1:]
+    if "\n\n" not in govde:
+        # Tek paragraflık mesajda tanıtım (ilk iki cümle) ayrı paragraf olur. "3. sınıf" ve "Av."
+        # cümle sonu sayılmaz.
+        cumleler = re.split(r"(?<=[.!?])(?<!\bAv\.)\s+(?=[A-ZÇĞİÖŞÜ])", govde)
+        if len(cumleler) > 3:
+            govde = " ".join(cumleler[:2]) + "\n\n" + " ".join(cumleler[2:])
+    ulasim = ("Bana aşağıdaki numaradan ya da bu e-postayı yanıtlayarak ulaşabilirsiniz." if cep
+              else "Bana bu e-postayı yanıtlayarak ulaşabilirsiniz.")
+    imza = [ayar.get("ad"), cep and f"Telefon: {cep_yaz(cep)}",
+            ayar.get("gonderen") and f"E-posta: {ayar['gonderen']}"]
+    return "\n\n".join(["Merhaba,", govde, ("Özgeçmişimi ekte bulabilirsiniz. " if ek_var else "") + ulasim,
+                        "İyi çalışmalar dilerim.", "\n".join(x for x in imza if x)]).strip()
 
 
 def eposta_kimligi(ayar):
@@ -1492,7 +1523,7 @@ def eposta_basvuru_gonder(adres, metin, baslik):
         ek = OZGECMIS.read_bytes() if OZGECMIS.exists() else None
     except OSError as e:
         return None, f"özgeçmiş okunamadı ({e})"
-    govde = eposta_metni(metin, bool(ek))
+    govde = eposta_metni(metin, ayarlar, bool(ek))
     giden, kimlik = govde + ("\n(Ek: özgeçmiş)" if ek else ""), eposta_kimligi(ayar)
     kontrole_al("eposta", adres, kimlik=kimlik, giden=giden)
     konu = "İş başvurusu: " + buyuk_harfi_duzelt(" ".join(baslik.split())).rstrip(". ")
@@ -2323,7 +2354,7 @@ def elle_gonderim(tur, deger, metin):
     # Betiğin gönderemediği başvuruyu kullanıcının elle göndermesi için gereken bilgi.
     if tur == "telefon":
         return f"Elle göndermek için dokun: {wa_baglantisi(deger, metin)}"
-    return f"E-postayla elle gönder: {deger}\n{metin}"
+    return f"E-postayla elle gönder: {deger}\n\n{eposta_metni(metin, oku_json(AYARLAR, {}), False)}"
 
 
 def eposta_sorununu_bildir(durum, hata, simdi):
